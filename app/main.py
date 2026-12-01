@@ -25,8 +25,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Psychology Support RAG Chatbot",
-    description="Category-based psychology support chatbot with safety checks, RAG, general AI fallback, voice I/O, and admin panel.",
+    title="QuietHarbor: Psychology Support Assistant",
+    description="Category-based psychology support assistant with safety checks, RAG, general AI fallback, voice I/O, and admin panel.",
     version="1.0.0",
     lifespan=lifespan,
 )

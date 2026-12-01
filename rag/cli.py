@@ -61,7 +61,7 @@ def main() -> None:
             print(f"[LLM Error] {exc}")
         return
 
-    print("Psychology Support Chatbot CLI (type 'exit' or 'quit' to stop)")
+    print("QuietHarbor CLI (type 'exit' or 'quit' to stop)")
     while True:
         try:
             user_input = input("You> ").strip()

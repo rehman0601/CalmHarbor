@@ -1,4 +1,4 @@
-# Category-Based Psychology Support Chatbot (RAG + Safety + Voice + Admin Panel)
+# QuietHarbor: Category-Based Psychology Support Assistant (RAG + Safety + Voice + Admin Panel)
 
 A Python 3.12 + FastAPI mental health support assistant designed for situational depression and distress across four configurable categories (**Heartbreak / relationship breakup**, **Grief and loss**, **Academic / exam pressure**, and **Loneliness and isolation**). It prioritizes crisis safety checks first, answers strictly from verified support documents when semantic similarity clears a configurable threshold, and clearly labels general AI fallback responses when documents do not cover a question.
 
@@ -175,8 +175,8 @@ Because `torch`, `sentence-transformers`, `chromadb`, and `faster-whisper` requi
 
 ### Local Container Verification
 ```bash
-docker build -t calmpath .
-docker run --rm -p 7860:7860 --env-file .env calmpath
+docker build -t quietharbor .
+docker run --rm -p 7860:7860 --env-file .env quietharbor
 ```
 
 ---
