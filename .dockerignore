@@ -1,0 +1,27 @@
+# Virtual environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+
+# Git and local tooling artifacts
+.git/
+.gitignore
+.DS_Store
+.vscode/
+.idea/
+.taste-skill/
+
+# Local secrets and generated runtime databases (created cleanly on container start)
+.env
+data/app.db
+data/chroma_db/
+*.sqlite
+*.sqlite3
+
+# Test suite (keep runtime image minimal)
+tests/

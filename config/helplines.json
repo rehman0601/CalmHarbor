@@ -1,0 +1,25 @@
+{
+  "_comment": "PLACEHOLDER CONFIGURATION: Replace all bracketed fields with verified helpline numbers for your target region before real-world use. Do not leave placeholder text in production.",
+  "supportive_message": "It sounds like you are carrying a really heavy weight right now, and you do not have to go through this alone. Please reach out to someone who can support you right away, such as a trusted person in your life or a trained crisis counselor.",
+  "helplines": [
+    {
+      "label": "[PLACEHOLDER: Primary National Suicide & Crisis Helpline]",
+      "contact": "[PLACEHOLDER: Insert verified phone number or text code]",
+      "availability": "[PLACEHOLDER: e.g., 24/7, free, confidential]",
+      "region": "[PLACEHOLDER: Target country/region]"
+    },
+    {
+      "label": "[PLACEHOLDER: Crisis Text / Chat Service]",
+      "contact": "[PLACEHOLDER: Insert verified SMS number or official chat URL]",
+      "availability": "[PLACEHOLDER: Hours of operation]",
+      "region": "[PLACEHOLDER: Target country/region]"
+    },
+    {
+      "label": "[PLACEHOLDER: Local Emergency Services]",
+      "contact": "[PLACEHOLDER: Insert verified local emergency number]",
+      "availability": "24/7 emergency response",
+      "region": "[PLACEHOLDER: Target country/region]"
+    }
+  ],
+  "professional_reminder": "This chatbot is an informational support tool, not an emergency service or mental health professional. If you are in immediate danger, please contact local emergency services or go to the nearest hospital."
+}

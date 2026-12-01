@@ -1,0 +1,26 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+
+# Local environment secrets (never commit real API keys or admin passwords)
+.env
+
+# Runtime generated data (vector store and SQLite DB)
+data/chroma_db/
+data/app.db
+*.sqlite
+*.sqlite3
+
+# macOS / editor noise & frontend inspection artifacts
+.DS_Store
+.vscode/
+.idea/
+.taste-skill/

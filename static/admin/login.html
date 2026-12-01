@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CalmPath Admin Sign In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="auth-shell">
+    <header class="auth-header">
+      <div class="brand-lockup" style="padding: 0;">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 16c2.5-6 6-9 8-9s5.5 3 8 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M7.5 18c1.6-3.5 3.2-5 4.5-5s2.9 1.5 4.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">CalmPath</span>
+          <span class="brand-scope">Admin console</span>
+        </div>
+      </div>
+      <a href="/" class="btn sm">Back to chat</a>
+    </header>
+
+    <main class="auth-center">
+      <section class="auth-card">
+        <h1 style="margin-top: 0;">Admin sign in</h1>
+        <p class="title-sub" style="margin-bottom: 16px;">Sign in with your administrator credentials from <code>.env</code> to manage documents, categories, logs, and safety rules.</p>
+
+        <form id="loginForm" style="display: flex; flex-direction: column; gap: 12px;">
+          <div class="field">
+            <label for="username">Username</label>
+            <input id="username" class="input" type="text" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <input id="password" class="input" type="password" autocomplete="current-password" required />
+          </div>
+          <div id="loginError" class="inline-msg err"></div>
+          <button type="submit" id="loginBtn" class="btn primary" style="height: 38px;">Sign in</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    fetch("/api/admin/me").then((r) => {
+      if (r.ok) window.location.href = "/admin/dashboard";
+    }).catch(() => {});
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("loginError");
+      const btn = document.getElementById("loginBtn");
+      errEl.textContent = "";
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span><span>Signing in</span>';
+
+      const username = document.getElementById("username").value;
+      const password = document.getElementById("password").value;
+
+      try {
+        const res = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        if (res.ok) {
+          window.location.href = "/admin/dashboard";
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        errEl.textContent = data.detail || "Invalid username or password.";
+      } catch {
+        errEl.textContent = "Could not reach backend server.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sign in";
+      }
+    });
+  </script>
+</body>
+</html>

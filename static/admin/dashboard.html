@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CalmPath Admin Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="adminSidebar" aria-label="Admin navigation">
+      <div class="brand-lockup">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 16c2.5-6 6-9 8-9s5.5 3 8 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M7.5 18c1.6-3.5 3.2-5 4.5-5s2.9 1.5 4.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">CalmPath</span>
+          <span class="brand-scope" id="adminUserLabel">Admin console</span>
+        </div>
+      </div>
+
+      <div class="nav-group-label">Console</div>
+      <nav id="adminNav">
+        <button type="button" class="nav-item active" data-view="overview" aria-current="page">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor"/><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor"/></svg>
+            <span>Overview</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-view="documents">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h5l3 3v8H4v-11Z" stroke="currentColor" stroke-linejoin="round"/><path d="M9 2.5v3h3" stroke="currentColor" stroke-linejoin="round"/></svg>
+            <span>Documents</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-view="categories">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" stroke="currentColor" stroke-linecap="round"/></svg>
+            <span>Categories</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-view="logs">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3.5h10v7H6.5L3.5 13v-2.5H3v-7Z" stroke="currentColor" stroke-linejoin="round"/></svg>
+            <span>Chat logs</span>
+          </span>
+          <span class="nav-count" id="navCrisisBadge" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="settings">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke="currentColor" stroke-linecap="round"/></svg>
+            <span>Settings</span>
+          </span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/" class="nav-item">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 3.5 2.5 8l4 4.5M2.5 8h11" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Open chat UI</span>
+          </span>
+        </a>
+        <button type="button" id="logoutBtn" class="nav-item">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 11l3-3-3-3M13 8H6.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Log out</span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" id="adminMenuBtn" class="btn sm menu-toggle">Menu</button>
+        <div class="topbar-context">
+          <span class="status-dot" id="adminTopDot"></span>
+          <span id="freshnessStamp">Loading console...</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button type="button" id="refreshBtn" class="btn sm">Refresh</button>
+        <button type="button" id="reindexBtn" class="btn sm primary">Re-index embeddings</button>
+      </div>
+    </header>
+
+    <div class="sheet-wrap">
+      <main class="sheet">
+        <div class="title-row">
+          <div>
+            <h1 id="viewTitle">Overview</h1>
+            <p class="title-sub" id="viewSubtitle">Live conversation volume, document coverage, and safety triage status.</p>
+          </div>
+          <div class="title-actions">
+            <span class="inline-msg" id="globalActionMsg"></span>
+          </div>
+        </div>
+        <div class="progress-track" id="globalProgress">
+          <div class="progress-runner"></div>
+        </div>
+
+        <!-- Overview -->
+        <section class="view-section active" id="view-overview">
+          <div class="kpis" id="kpiStrip">
+            <div class="kpi">
+              <div class="kpi-label">Total chats</div>
+              <div class="kpi-value" id="statTotal"><span class="skeleton-bar"></span></div>
+              <div class="kpi-sub">All logged turns</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Document grounded</div>
+              <div class="kpi-value" id="statRagPct"><span class="skeleton-bar"></span></div>
+              <div class="kpi-sub" id="statRagCount">- exchanges</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">General AI fallback</div>
+              <div class="kpi-value" id="statFallbackPct"><span class="skeleton-bar"></span></div>
+              <div class="kpi-sub" id="statFallbackCount">- exchanges</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Crisis flagged</div>
+              <div class="kpi-value" id="statCrisisCount"><span class="skeleton-bar"></span></div>
+              <div class="kpi-sub" id="statCrisisPct">- of total</div>
+            </div>
+          </div>
+
+          <div class="grid-12">
+            <section class="panel span-7">
+              <div class="panel-head">
+                <h2>Chats by matched category</h2>
+                <span class="panel-meta">Verified document hits</span>
+              </div>
+              <div id="categoryBars" class="bar-list">
+                <div class="skeleton-bar" style="width: 100%; height: 18px;"></div>
+                <div class="skeleton-bar" style="width: 78%; height: 18px;"></div>
+              </div>
+            </section>
+
+            <section class="panel span-5">
+              <div class="panel-head">
+                <h2>Routing &amp; corpus summary</h2>
+                <span class="panel-meta" id="corpusSummaryMeta">0 docs</span>
+              </div>
+              <div class="stacked-bar" id="routingStackedBar" aria-label="Response routing proportions"></div>
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="kv-label">Verified RAG</span>
+                  <span class="kv-val" id="routeRagVal">0</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">General fallback</span>
+                  <span class="kv-val" id="routeFallbackVal">0</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Crisis priority</span>
+                  <span class="kv-val" id="routeCrisisVal">0</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Indexed chunks</span>
+                  <span class="kv-val" id="totalChunksVal">0</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Recent exchanges</h2>
+              <button type="button" class="btn sm ghost" id="viewAllLogsBtn">View all logs</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Route</th>
+                    <th>Category</th>
+                    <th class="n">Score</th>
+                    <th>User message</th>
+                  </tr>
+                </thead>
+                <tbody id="recentLogsBody"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- Documents -->
+        <section class="view-section" id="view-documents">
+          <div class="panel" style="margin-bottom: 24px;">
+            <div class="panel-head">
+              <h2>Upload &amp; index document</h2>
+              <span class="panel-meta">Supported: .pdf, .html, .txt</span>
+            </div>
+            <form id="uploadForm" class="form-row">
+              <div class="field" style="flex: 1; min-width: 220px;">
+                <label for="docFile">Source file</label>
+                <input type="file" id="docFile" class="input" accept=".pdf,.html,.htm,.txt" required />
+              </div>
+              <div class="field" style="min-width: 240px;">
+                <label for="docCategorySelect">Assigned category</label>
+                <select id="docCategorySelect" class="input" required></select>
+              </div>
+              <button type="submit" id="uploadBtn" class="btn primary" style="height: 36px;">Upload &amp; index</button>
+            </form>
+            <div id="docMessage" class="inline-msg" style="margin-top: 10px;"></div>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Indexed documents</h2>
+              <span class="panel-meta" id="docTotalMeta">0 files</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Filename</th>
+                    <th>Format</th>
+                    <th>Category</th>
+                    <th class="n">Chunks</th>
+                    <th class="n">Uploaded</th>
+                    <th class="n">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="documentsBody"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- Categories -->
+        <section class="view-section" id="view-categories">
+          <div class="panel" style="margin-bottom: 24px;">
+            <div class="panel-head">
+              <h2>Create category</h2>
+              <span class="panel-meta">Situation tags</span>
+            </div>
+            <form id="categoryForm" class="form-row">
+              <div class="field" style="flex: 1; min-width: 240px;">
+                <label for="newCategoryName">Category name</label>
+                <input type="text" id="newCategoryName" class="input" placeholder="e.g., Workplace burnout" required />
+              </div>
+              <button type="submit" id="createCatBtn" class="btn primary" style="height: 36px;">Add category</button>
+            </form>
+            <div id="categoryMessage" class="inline-msg" style="margin-top: 10px;"></div>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Configured categories</h2>
+              <span class="panel-meta" id="catTotalMeta">0 categories</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category name</th>
+                    <th class="n">Documents</th>
+                    <th class="n">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="categoriesBody"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- Chat Logs -->
+        <section class="view-section" id="view-logs">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Conversation logs</h2>
+              <span class="panel-meta" id="logsTotalMeta">0 rows</span>
+            </div>
+
+            <div class="form-row" style="margin-bottom: 16px;">
+              <div class="field" style="flex: 1; min-width: 190px;">
+                <label for="filterSearch">Search text</label>
+                <input type="text" id="filterSearch" class="input" placeholder="Search messages or replies..." />
+              </div>
+              <div class="field">
+                <label for="filterFallback">Fallback filter</label>
+                <select id="filterFallback" class="input">
+                  <option value="">All routes</option>
+                  <option value="true">Fallback used</option>
+                  <option value="false">No fallback</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="filterCrisis">Crisis filter</label>
+                <select id="filterCrisis" class="input">
+                  <option value="">All safety states</option>
+                  <option value="true">Crisis flagged</option>
+                  <option value="false">Non-crisis</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="filterFeedback">User feedback</label>
+                <select id="filterFeedback" class="input">
+                  <option value="">All feedback</option>
+                  <option value="helpful">Helpful</option>
+                  <option value="not_helpful">Not helpful</option>
+                </select>
+              </div>
+              <div class="field" style="min-width: 200px;">
+                <label for="filterCategory">Matched category</label>
+                <select id="filterCategory" class="input">
+                  <option value="">All categories</option>
+                </select>
+              </div>
+              <button type="button" id="applyLogFiltersBtn" class="btn primary" style="height: 36px;">Apply</button>
+              <button type="button" id="exportCsvBtn" class="btn" style="height: 36px;">Export CSV</button>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Status</th>
+                    <th>Category</th>
+                    <th class="n">Score</th>
+                    <th>Feedback</th>
+                    <th>User message (click row for thread)</th>
+                  </tr>
+                </thead>
+                <tbody id="logsBody"></tbody>
+              </table>
+            </div>
+
+            <div class="pagination-row">
+              <span id="logsRangeLabel" class="num">0 rows</span>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="prevLogsBtn" class="btn sm" disabled>Previous</button>
+                <button type="button" id="nextLogsBtn" class="btn sm" disabled>Next</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Settings -->
+        <section class="view-section" id="view-settings">
+          <form id="settingsForm">
+            <div class="settings-section">
+              <div class="settings-info">
+                <h2>Retrieval threshold &amp; fallback</h2>
+                <p>Controls the minimum cosine similarity required to answer strictly from verified documents before falling back to general AI guidance.</p>
+              </div>
+              <div class="settings-panel">
+                <div class="field">
+                  <label for="settingThreshold">Similarity threshold (0.00 to 1.00)</label>
+                  <input type="number" id="settingThreshold" class="input" min="0" max="1" step="0.01" required />
+                </div>
+                <div class="field">
+                  <label for="settingFallback">General AI fallback</label>
+                  <select id="settingFallback" class="input">
+                    <option value="true">Enabled (prefixed with non-verified notice)</option>
+                    <option value="false">Disabled (polite refusal message)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-info">
+                <h2>Answering system prompt</h2>
+                <p>Applied to both verified document replies and general fallback replies. Preserves empathy, non-diagnosis, and professional-help reminders.</p>
+              </div>
+              <div class="settings-panel">
+                <div class="field">
+                  <label for="settingSystemPrompt">System prompt</label>
+                  <textarea id="settingSystemPrompt" class="input" rows="7" required></textarea>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-info">
+                <h2>Crisis helpline text</h2>
+                <p>Returned immediately when crisis phrasing is detected, bypassing normal retrieval and generation. Replace placeholders with verified numbers.</p>
+              </div>
+              <div class="settings-panel">
+                <div id="placeholderHelplineNotice" class="notice-warn-box" hidden>
+                  Placeholder helpline values detected. Replace bracketed placeholders with verified regional numbers before deploying.
+                </div>
+                <div class="field">
+                  <label for="settingHelplineText">Helpline response text</label>
+                  <textarea id="settingHelplineText" class="input" rows="7" required></textarea>
+                </div>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding-top: 12px;">
+              <span id="settingsMessage" class="inline-msg"></span>
+              <button type="submit" id="saveSettingsBtn" class="btn primary" style="height: 36px;">Save settings</button>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Full Conversation Modal -->
+  <div class="modal-backdrop" id="conversationModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalTitle" style="font-size: 18px; font-weight: 600;">Full conversation</h2>
+          <span id="modalSessionId" class="mono-id" style="color: var(--muted);"></span>
+        </div>
+        <button type="button" id="closeModalBtn" class="btn sm">Close</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

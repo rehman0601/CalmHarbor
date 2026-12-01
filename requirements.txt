@@ -1,0 +1,32 @@
+# Web framework & ASGI server
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+python-multipart>=0.0.12,<1.0.0
+
+# Configuration & environment loading
+python-dotenv>=1.0.1,<2.0.0
+pydantic-settings>=2.6.0,<3.0.0
+
+# SQLite ORM for admin data, categories, documents, chat logs, and settings
+sqlalchemy>=2.0.35,<3.0.0
+
+# Admin authentication (password hashing + signed HTTP-only session cookies)
+bcrypt>=4.2.0,<6.0.0
+itsdangerous>=2.2.0,<3.0.0
+
+# Document ingestion (PDF, HTML, and TXT)
+pypdf>=5.0.0,<7.0.0
+beautifulsoup4>=4.12.3,<5.0.0
+
+# Local embeddings & persistent vector database
+sentence-transformers>=3.3.0,<6.0.0
+chromadb>=0.6.0,<2.0.0
+
+# Minimal HTTP client used by rag/llm.py for Ollama and online REST APIs
+httpx>=0.27.2,<1.0.0
+
+# Local voice input (Whisper STT) — bundles PyAV so no system ffmpeg is needed
+faster-whisper>=1.1.0,<2.0.0
+
+# Testing
+pytest>=8.3.0,<10.0.0

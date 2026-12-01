@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CalmPath: Psychology Support Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Support topics and navigation">
+      <div class="brand-lockup">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 16c2.5-6 6-9 8-9s5.5 3 8 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M7.5 18c1.6-3.5 3.2-5 4.5-5s2.9 1.5 4.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">CalmPath</span>
+          <span class="brand-scope">Support workspace</span>
+        </div>
+      </div>
+
+      <div class="nav-group-label">Covered situations</div>
+      <nav id="sidebarTopics">
+        <button type="button" class="nav-item" data-prompt="I just went through a painful breakup and can't stop checking their social media.">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13.5S2.5 10 2.5 5.8A3 3 0 0 1 8 4.1a3 3 0 0 1 5.5 1.7c0 4.2-5.5 7.7-5.5 7.7Z" stroke="currentColor"/></svg>
+            <span>Relationship breakup</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-prompt="I am grieving the loss of someone close and feel completely exhausted.">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor"/><path d="M8 5v3l2 1.5" stroke="currentColor" stroke-linecap="round"/></svg>
+            <span>Grief and loss</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-prompt="I feel overwhelmed by upcoming final exams and my heart races when I try to study.">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.5" stroke="currentColor"/><path d="M5.5 6h5M5.5 9h3.5" stroke="currentColor" stroke-linecap="round"/></svg>
+            <span>Academic &amp; exam stress</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-prompt="I've been feeling isolated and lonely even around other people.">
+          <span class="nav-item-main">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" stroke="currentColor"/><path d="M2.5 13c.4-2.2 1.9-3.3 3.5-3.3s3.1 1.1 3.5 3.3M11.5 6.5a1.8 1.8 0 1 0 0-3.6M13.5 13c-.2-1.6-1-2.5-2.2-2.9" stroke="currentColor" stroke-linecap="round"/></svg>
+            <span>Loneliness &amp; isolation</span>
+          </span>
+        </button>
+      </nav>
+
+      <div class="nav-group-label">Session</div>
+      <button type="button" id="newChatSidebarBtn" class="nav-item">
+        <span class="nav-item-main">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-linecap="round"/></svg>
+          <span>New conversation</span>
+        </span>
+      </button>
+      <a href="/admin" class="nav-item">
+        <span class="nav-item-main">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 12.5h11M4.5 9.5V7M8 9.5V4M11.5 9.5V6" stroke="currentColor" stroke-linecap="round"/></svg>
+          <span>Admin console</span>
+        </span>
+      </a>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-note">
+          Informational self-help tool only. Not a clinical diagnosis or emergency service.
+        </div>
+      </div>
+    </aside>
+
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" id="menuToggleBtn" class="btn sm menu-toggle" aria-label="Toggle navigation menu">Menu</button>
+        <div class="topbar-context">
+          <span class="status-dot" id="topbarDot"></span>
+          <span id="topbarStatus">Safety screen active</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <label class="switch-row" for="autoSpeakToggle">
+          <input type="checkbox" class="switch" id="autoSpeakToggle" />
+          <span>Voice output</span>
+        </label>
+        <button type="button" id="newChatBtn" class="btn sm">Clear thread</button>
+      </div>
+    </header>
+
+    <div class="sheet-wrap">
+      <main class="sheet">
+        <div class="title-row">
+          <div>
+            <h1>Support conversation</h1>
+            <p class="title-sub">Answers stay grounded in collected psychology guides, or switch to labeled general guidance when topics fall outside them.</p>
+          </div>
+          <div class="title-actions">
+            <span class="pill accent" id="sessionBadge">Session active</span>
+          </div>
+        </div>
+
+        <div class="chat-workspace">
+          <section class="chat-column" aria-label="Chat thread">
+            <div class="topic-starter-panel" id="starterPanel">
+              <h2>Start from what feels closest right now</h2>
+              <p>Choose a prompt below or type your own message. Every turn runs crisis safety screening before retrieval.</p>
+              <div class="topic-grid" id="starterChips">
+                <button type="button" class="topic-btn" data-prompt="I just went through a painful breakup and can't stop checking their social media.">
+                  <strong>Relationship breakup</strong>
+                  <span>Boundary setting, ruminating thoughts, and daily anchor habits</span>
+                </button>
+                <button type="button" class="topic-btn" data-prompt="I am grieving the loss of someone close and feel completely exhausted.">
+                  <strong>Grief and loss</strong>
+                  <span>Non-linear grief, energy pacing, and handling hard anniversaries</span>
+                </button>
+                <button type="button" class="topic-btn" data-prompt="I feel overwhelmed by upcoming final exams and my heart races when I try to study.">
+                  <strong>Academic &amp; exam pressure</strong>
+                  <span>Study blocks, sleep protection, and box breathing for panic</span>
+                </button>
+                <button type="button" class="topic-btn" data-prompt="I've been feeling isolated and lonely even around other people.">
+                  <strong>Loneliness &amp; isolation</strong>
+                  <span>Low-pressure micro-connections and social comparison resets</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="chat-stream" id="chatMessages" aria-live="polite">
+              <div class="msg msg-bot" id="welcomeGreeting">
+                <div class="msg-meta">
+                  <span class="pill pos">Ready to listen</span>
+                </div>
+                <div>Tell me what feels heavy right now, or pick one of the four situations above. When a verified guide matches your situation, I cite the source and category directly. Otherwise, I clearly mark general AI guidance.</div>
+              </div>
+            </div>
+
+            <form class="composer-card" id="chatForm">
+              <textarea
+                id="messageInput"
+                rows="2"
+                placeholder="Write what is weighing on you, or click Record voice to speak..."
+                aria-label="Message input"
+                required
+              ></textarea>
+              <div class="composer-bar">
+                <div class="composer-status" id="statusLine"></div>
+                <div class="composer-buttons">
+                  <button type="button" id="micBtn" class="btn" title="Record voice message (Whisper local STT)">
+                    Record voice
+                  </button>
+                  <button type="submit" id="sendBtn" class="btn primary">Send message</button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <aside class="triage-rail" aria-label="Response routing and source trace">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Response pipeline</h2>
+                <span class="panel-meta" id="railStateLabel">Ready</span>
+              </div>
+              <ol class="pipeline-steps">
+                <li class="pipeline-step" id="stepSafety">
+                  <span class="step-marker"></span>
+                  <span>1. Crisis safety check (keywords + LLM)</span>
+                </li>
+                <li class="pipeline-step" id="stepRetrieval">
+                  <span class="step-marker"></span>
+                  <span>2. Cross-category vector search (top 4)</span>
+                </li>
+                <li class="pipeline-step" id="stepGeneration">
+                  <span class="step-marker"></span>
+                  <span>3. Grounded reply or labeled fallback</span>
+                </li>
+              </ol>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h3>Latest match details</h3>
+                <span class="panel-meta" id="matchModeLabel">Idle</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="kv-label">Matched category</span>
+                  <span class="kv-val" id="matchCategory">-</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Best similarity</span>
+                  <span class="kv-val" id="matchScore">-</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Cited guide</span>
+                  <span class="kv-val" id="matchSource">-</span>
+                </div>
+              </div>
+              <div class="score-bar-track" aria-hidden="true">
+                <div class="score-bar-fill" id="scoreBarFill"></div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h3>Safety boundaries</h3>
+                <span class="panel-meta">Always on</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="kv-label">Clinical scope</span>
+                  <span class="kv-val">No diagnoses or meds</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Crisis routing</span>
+                  <span class="kv-val">Helpline override first</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-label">Professional care</span>
+                  <span class="kv-val">Encouraged when needed</span>
+                </div>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <audio id="ttsAudio" hidden></audio>
+  <script src="/static/js/chat.js"></script>
+</body>
+</html>
