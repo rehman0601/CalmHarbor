@@ -1,0 +1,17 @@
+# Lightweight dependencies for 512 MB free-tier hosts (Render Free, no Docker)
+# Excludes torch, sentence-transformers, chromadb, and faster-whisper (~80 MB RAM).
+
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+python-multipart>=0.0.12,<1.0.0
+
+python-dotenv>=1.0.1,<2.0.0
+pydantic-settings>=2.6.0,<3.0.0
+
+sqlalchemy>=2.0.35,<3.0.0
+bcrypt>=4.2.0,<6.0.0
+itsdangerous>=2.2.0,<3.0.0
+
+pypdf>=5.0.0,<7.0.0
+beautifulsoup4>=4.12.3,<5.0.0
+httpx>=0.27.2,<1.0.0

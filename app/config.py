@@ -66,8 +66,10 @@ class Settings(BaseSettings):
     groq_api_key: str = Field(default="")
     openrouter_api_key: str = Field(default="")
 
-    # --- Embeddings & ChromaDB ---
+    # --- Embeddings & Vector Store (ChromaDB or Lightweight JSON) ---------------
+    embedding_provider: str = Field(default="auto")  # auto | local | gemini | bm25
     embedding_model: str = Field(default="all-MiniLM-L6-v2")
+    vector_backend: str = Field(default="auto")      # auto | chroma | lite
     chroma_persist_dir: str = Field(default="data/chroma_db")
     chroma_collection_name: str = Field(default="psych_support_docs")
 

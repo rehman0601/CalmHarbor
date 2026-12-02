@@ -34,6 +34,8 @@ let recordTimerId = null;
 let recordSeconds = 0;
 let activePlayButton = null;
 let pipelineTimerIds = [];
+let serverSttAvailable = true;
+let activeRecognition = null;
 
 function getSessionId() {
   let sid = sessionStorage.getItem("psych_chat_session_id");
@@ -563,7 +565,7 @@ async function sendMessage(text) {
       text: `Request failed: ${err.message}`,
       mode: "no_answer",
     });
-    setStatus("Check that the FastAPI backend and Ollama server are running.");
+    setStatus("Check that the backend service and configured LLM provider are reachable.");
   } finally {
     sendBtn.disabled = false;
     sendBtn.textContent = "Send message";
@@ -571,7 +573,68 @@ async function sendMessage(text) {
   }
 }
 
+function startBrowserSpeechRecognition() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    setStatus("Browser voice input is unavailable here (try Chrome/Edge or enable server Whisper).");
+    return;
+  }
+
+  const recognition = new SpeechRec();
+  recognition.lang = navigator.language || "en-US";
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  activeRecognition = recognition;
+  isRecording = true;
+  micBtn.classList.add("recording");
+  micBtn.textContent = "Stop listening";
+  setStatus("Listening via browser speech recognition...", "recording");
+
+  const resetUi = () => {
+    activeRecognition = null;
+    isRecording = false;
+    micBtn.classList.remove("recording");
+    micBtn.textContent = "Record voice";
+  };
+
+  recognition.onresult = async (event) => {
+    const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+    resetUi();
+    if (!transcript) {
+      setStatus("No speech detected. Please try speaking closer to the mic.");
+      return;
+    }
+    messageInput.value = transcript;
+    setStatus("Voice recognized. Sending...");
+    await sendMessage(transcript);
+  };
+  recognition.onerror = (event) => {
+    resetUi();
+    setStatus(`Browser voice error: ${event.error || "unable to transcribe"}`);
+  };
+  recognition.onend = () => {
+    if (activeRecognition === recognition) resetUi();
+  };
+
+  try {
+    recognition.start();
+  } catch (err) {
+    resetUi();
+    setStatus(`Voice input error: ${err.message}`);
+  }
+}
+
 async function toggleRecording() {
+  if (activeRecognition) {
+    activeRecognition.stop();
+    activeRecognition = null;
+    isRecording = false;
+    micBtn.classList.remove("recording");
+    micBtn.textContent = "Record voice";
+    setStatus("");
+    return;
+  }
+
   if (isRecording && mediaRecorder) {
     mediaRecorder.stop();
     isRecording = false;
@@ -582,8 +645,13 @@ async function toggleRecording() {
     return;
   }
 
+  if (!serverSttAvailable) {
+    startBrowserSpeechRecognition();
+    return;
+  }
+
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setStatus("Microphone recording is unavailable in this browser.");
+    startBrowserSpeechRecognition();
     return;
   }
 
@@ -609,7 +677,11 @@ async function toggleRecording() {
           method: "POST",
           body: formData,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 503) {
+          serverSttAvailable = false;
+          throw new Error("Server Whisper unavailable; click Record voice again to use browser voice input.");
+        }
         if (!res.ok) throw new Error(data.detail || "Transcription failed.");
         messageInput.value = data.text;
         setStatus("Voice transcribed. Sending...");
@@ -697,4 +769,18 @@ async function loadExistingSession() {
   }
 }
 
+async function loadHealthCapabilities() {
+  try {
+    const res = await fetch("/api/health");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (typeof data.stt_available === "boolean") {
+      serverSttAvailable = data.stt_available;
+    }
+  } catch {
+    // Default capability assumptions stand if health probe is unreachable.
+  }
+}
+
+loadHealthCapabilities();
 loadExistingSession();

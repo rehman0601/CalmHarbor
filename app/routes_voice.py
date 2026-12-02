@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from app.config import settings
 from app.rate_limit import rate_limit_dependency
 from app.schemas import SpeakRequest
-from voice.stt import VoiceSTTError, transcribe_audio_bytes
+from voice.stt import VoiceSTTError, VoiceSTTUnavailableError, transcribe_audio_bytes
 from voice.tts import VoiceTTSError, synthesize_speech
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -41,6 +41,8 @@ async def transcribe_voice(audio: UploadFile = File(...)) -> dict[str, str]:
     suffix = Path(audio.filename or "recording.webm").suffix or ".webm"
     try:
         transcript = transcribe_audio_bytes(audio_bytes, suffix=suffix)
+    except VoiceSTTUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except VoiceSTTError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return {"text": transcript}

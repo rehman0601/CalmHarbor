@@ -8,16 +8,34 @@ accurate citations and matched-category labels.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
+import threading
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import chromadb
-from chromadb.api.models.Collection import Collection
-from sentence_transformers import SentenceTransformer
+import httpx
+
+try:
+    import chromadb
+    from chromadb.api.models.Collection import Collection
+
+    _HAS_CHROMADB = True
+except ImportError:  # pragma: no cover - omitted in lite 512MB installs
+    chromadb = None  # type: ignore[assignment]
+    Collection = Any  # type: ignore[misc,assignment]
+    _HAS_CHROMADB = False
+
+try:
+    from sentence_transformers import SentenceTransformer
+
+    _HAS_SENTENCE_TRANSFORMERS = True
+except ImportError:  # pragma: no cover - omitted in lite 512MB installs
+    SentenceTransformer = Any  # type: ignore[misc,assignment]
+    _HAS_SENTENCE_TRANSFORMERS = False
 
 from app.config import DEFAULT_CATEGORIES, settings
 from ingestion.chunker import chunk_text
@@ -42,41 +60,288 @@ CATEGORY_FOLDER_ALIASES: dict[str, str] = {
 }
 
 
+def _normalize_vector(vec: list[float]) -> list[float]:
+    norm = math.sqrt(sum(float(v) * float(v) for v in vec)) or 1.0
+    return [float(v) / norm for v in vec]
+
+
+class _VectorMatrix:
+    """Minimal `.tolist()` wrapper matching SentenceTransformer.encode()."""
+
+    def __init__(self, rows: list[list[float]]) -> None:
+        self._rows = rows
+
+    def tolist(self) -> list[list[float]]:
+        return self._rows
+
+
+class HashedBoWEmbedder:
+    """Deterministic zero-dependency hashing embedder for low-RAM or offline lite mode."""
+
+    def __init__(self, dim: int = 384) -> None:
+        self.dim = dim
+
+    def _embed_one(self, text: str, normalize: bool = True) -> list[float]:
+        vec = [0.0] * self.dim
+        tokens = _tokenize_for_bm25(text)
+        features = list(tokens) + [f"{a}_{b}" for a, b in zip(tokens, tokens[1:])]
+        for feat in features:
+            digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+            h = int.from_bytes(digest[:4], "little")
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vec[h % self.dim] += sign
+        return _normalize_vector(vec) if normalize else vec
+
+    def encode(self, texts: list[str], normalize_embeddings: bool = True) -> _VectorMatrix:
+        return _VectorMatrix([self._embed_one(t, normalize=normalize_embeddings) for t in texts])
+
+
+class GeminiAPIEmbedder:
+    """Remote semantic embedder calling Gemini free-tier `gemini-embedding-001` via REST."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-embedding-001",
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self.api_key = api_key.strip()
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+
+    def encode(self, texts: list[str], normalize_embeddings: bool = True) -> _VectorMatrix:
+        if not texts:
+            return _VectorMatrix([])
+        vectors: list[list[float]] = []
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:batchEmbedContents"
+        headers = {"x-goog-api-key": self.api_key}
+        batch_size = 50
+        with httpx.Client(timeout=self.timeout_seconds) as client:
+            for start in range(0, len(texts), batch_size):
+                batch = texts[start : start + batch_size]
+                payload = {
+                    "requests": [
+                        {
+                            "model": f"models/{self.model}",
+                            "content": {"parts": [{"text": text}]},
+                        }
+                        for text in batch
+                    ]
+                }
+                resp = client.post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+                for item in data.get("embeddings") or []:
+                    vals = [float(v) for v in (item.get("values") or [])]
+                    vectors.append(_normalize_vector(vals) if normalize_embeddings else vals)
+        return _VectorMatrix(vectors)
+
+
+class LiteJsonCollection:
+    """Zero-C-extension JSON cosine vector store implementing the Chroma Collection subset used here."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._records: dict[str, dict[str, Any]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path.exists():
+            self._records = {}
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                self._records = raw
+        except Exception:
+            self._records = {}
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._records), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @staticmethod
+    def _matches_where(meta: dict[str, Any], where: dict[str, Any] | None) -> bool:
+        if not where:
+            return True
+        return all(str(meta.get(k)) == str(v) for k, v in where.items())
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._records)
+
+    def get(
+        self,
+        where: dict[str, Any] | None = None,
+        include: list[str] | None = None,
+    ) -> dict[str, Any]:
+        inc = set(include or [])
+        with self._lock:
+            ids: list[str] = []
+            docs: list[str] = []
+            metas: list[dict[str, Any]] = []
+            embs: list[list[float]] = []
+            for cid, rec in self._records.items():
+                meta = rec.get("metadata") or {}
+                if not self._matches_where(meta, where):
+                    continue
+                ids.append(cid)
+                if "documents" in inc:
+                    docs.append(str(rec.get("document", "")))
+                if "metadatas" in inc:
+                    metas.append(dict(meta))
+                if "embeddings" in inc:
+                    embs.append(list(rec.get("embedding") or []))
+        result: dict[str, Any] = {"ids": ids}
+        if "documents" in inc:
+            result["documents"] = docs
+        if "metadatas" in inc:
+            result["metadatas"] = metas
+        if "embeddings" in inc:
+            result["embeddings"] = embs
+        return result
+
+    def upsert(
+        self,
+        ids: list[str],
+        documents: list[str],
+        embeddings: list[list[float]],
+        metadatas: list[dict[str, Any]],
+    ) -> None:
+        with self._lock:
+            for cid, doc, emb, meta in zip(ids, documents, embeddings, metadatas):
+                self._records[str(cid)] = {
+                    "document": str(doc),
+                    "embedding": [float(v) for v in emb],
+                    "metadata": dict(meta),
+                }
+            self._save()
+
+    def update(self, ids: list[str], metadatas: list[dict[str, Any]]) -> None:
+        with self._lock:
+            changed = False
+            for cid, meta in zip(ids, metadatas):
+                rec = self._records.get(str(cid))
+                if rec is not None:
+                    rec["metadata"] = dict(meta)
+                    changed = True
+            if changed:
+                self._save()
+
+    def delete(self, where: dict[str, Any] | None = None) -> None:
+        with self._lock:
+            to_remove = [
+                cid
+                for cid, rec in self._records.items()
+                if self._matches_where(rec.get("metadata") or {}, where)
+            ]
+            if to_remove:
+                for cid in to_remove:
+                    del self._records[cid]
+                self._save()
+
+    def query(
+        self,
+        query_embeddings: list[list[float]],
+        n_results: int = 4,
+        include: list[str] | None = None,
+        where: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        inc = set(include or [])
+        qvec = list(query_embeddings[0]) if query_embeddings else []
+        scored: list[tuple[float, str, str, dict[str, Any]]] = []
+        with self._lock:
+            for cid, rec in self._records.items():
+                meta = rec.get("metadata") or {}
+                if not self._matches_where(meta, where):
+                    continue
+                emb = rec.get("embedding") or []
+                if qvec and len(emb) == len(qvec):
+                    sim = _cosine_similarity(qvec, emb)
+                    dist = max(0.0, min(1.0, 1.0 - sim))
+                else:
+                    dist = 1.0
+                scored.append((dist, cid, str(rec.get("document", "")), dict(meta)))
+        scored.sort(key=lambda item: item[0])
+        top = scored[:n_results]
+        out: dict[str, Any] = {
+            "ids": [[item[1] for item in top]],
+            "distances": [[round(item[0], 6) for item in top]],
+        }
+        if "documents" in inc:
+            out["documents"] = [[item[2] for item in top]]
+        if "metadatas" in inc:
+            out["metadatas"] = [[item[3] for item in top]]
+        return out
+
+
+def use_lite_backend() -> bool:
+    """Return True when running without ChromaDB or explicitly configured for `lite`."""
+    mode = settings.vector_backend.strip().lower()
+    if mode == "lite":
+        return True
+    if mode == "chroma":
+        return False
+    return not _HAS_CHROMADB
+
+
 @lru_cache(maxsize=1)
-def get_embedder(model_name: str | None = None) -> SentenceTransformer:
-    """Load and cache the local sentence-transformers embedding model.
-
-    Tries `local_files_only=True` first so cached runs start instantly without
-    waiting on Hugging Face network checks; falls back to downloading on first run.
-    """
-    name = model_name or settings.embedding_model
+def _get_local_sentence_transformer(model_name: str) -> Any:
+    if not _HAS_SENTENCE_TRANSFORMERS:
+        raise RuntimeError("sentence-transformers is not installed.")
     try:
-        return SentenceTransformer(name, local_files_only=True)
+        return SentenceTransformer(model_name, local_files_only=True)
     except Exception:
-        return SentenceTransformer(name)
+        return SentenceTransformer(model_name)
 
 
-def get_chroma_client(persist_dir: Path | None = None) -> chromadb.ClientAPI:
+def get_embedder(model_name: str | None = None) -> Any:
+    """Select local SentenceTransformer, Gemini REST embeddings, or hashing fallback."""
+    mode = settings.embedding_provider.strip().lower()
+    if mode == "gemini" or (
+        mode == "auto"
+        and (not _HAS_SENTENCE_TRANSFORMERS or use_lite_backend())
+        and settings.gemini_api_key.strip()
+    ):
+        return GeminiAPIEmbedder(
+            api_key=settings.gemini_api_key,
+            timeout_seconds=settings.llm_timeout_seconds,
+        )
+    if mode == "bm25" or (mode == "auto" and not _HAS_SENTENCE_TRANSFORMERS):
+        return HashedBoWEmbedder()
+
+    name = model_name or settings.embedding_model
+    return _get_local_sentence_transformer(name)
+
+
+def _lite_collection_path(persist_dir: Path | None = None, collection_name: str | None = None) -> Path:
+    base = persist_dir or settings.chroma_path
+    name = collection_name or settings.chroma_collection_name
+    safe = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in name)
+    return base / f"{safe}_lite.json"
+
+
+def get_chroma_client(persist_dir: Path | None = None) -> Any:
     """Return a persistent ChromaDB client anchored to `persist_dir`."""
+    if chromadb is None:
+        raise RuntimeError("chromadb is not installed in this lightweight environment.")
     target_dir = persist_dir or settings.chroma_path
     target_dir.mkdir(parents=True, exist_ok=True)
     return chromadb.PersistentClient(path=str(target_dir))
 
 
 def get_collection(
-    client: chromadb.ClientAPI | None = None,
+    client: Any | None = None,
     collection_name: str | None = None,
-) -> Collection:
-    """Return (or create) the ChromaDB collection configured for cosine similarity.
-
-    Why `hnsw:space = cosine`:
-    ChromaDB defaults to squared L2 distance (`[0, inf)`), which is hard to tune
-    as a percentage-like threshold in an admin UI. Cosine distance gives a
-    bounded similarity score (`similarity = 1.0 - distance`, ~0.0 to 1.0), making
-    threshold controls (e.g., 0.45) predictable and easy to explain.
-    """
-    chroma_client = client or get_chroma_client()
+) -> Any:
+    """Return (or create) either the ChromaDB cosine collection or the lite JSON store."""
     name = collection_name or settings.chroma_collection_name
+    if client is None and use_lite_backend():
+        return LiteJsonCollection(_lite_collection_path(collection_name=name))
+    chroma_client = client or get_chroma_client()
     return chroma_client.get_or_create_collection(
         name=name,
         metadata={"hnsw:space": "cosine"},
@@ -84,12 +349,17 @@ def get_collection(
 
 
 def reset_collection(
-    client: chromadb.ClientAPI | None = None,
+    client: Any | None = None,
     collection_name: str | None = None,
-) -> Collection:
-    """Delete and recreate the ChromaDB collection for a clean full re-index."""
-    chroma_client = client or get_chroma_client()
+) -> Any:
+    """Delete and recreate the active vector store for a clean full re-index."""
     name = collection_name or settings.chroma_collection_name
+    if client is None and use_lite_backend():
+        path = _lite_collection_path(collection_name=name)
+        path.unlink(missing_ok=True)
+        return LiteJsonCollection(path)
+
+    chroma_client = client or get_chroma_client()
     try:
         chroma_client.delete_collection(name=name)
     except Exception:

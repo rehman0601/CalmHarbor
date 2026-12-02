@@ -7,6 +7,7 @@ audio natively in Python without requiring a separate system `ffmpeg` binary.
 
 from __future__ import annotations
 
+import importlib.util
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -19,14 +20,23 @@ class VoiceSTTError(RuntimeError):
     """Raised when local speech transcription fails."""
 
 
+class VoiceSTTUnavailableError(VoiceSTTError):
+    """Raised when `faster-whisper` is omitted in a lightweight runtime."""
+
+
+def is_stt_available() -> bool:
+    """Return True if `faster-whisper` is importable in the current environment."""
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
 @lru_cache(maxsize=1)
 def get_whisper_model() -> Any:
     """Load and cache the configured local Whisper model lazily."""
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
-        raise VoiceSTTError(
-            "faster-whisper is not installed in this environment. Run `pip install -r requirements.txt`."
+        raise VoiceSTTUnavailableError(
+            "Server Whisper STT is disabled in this lightweight deployment."
         ) from exc
 
     try:

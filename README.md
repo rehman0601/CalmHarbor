@@ -97,6 +97,8 @@ project1/
 ├── .dockerignore
 ├── .env.example
 ├── Dockerfile
+├── render.yaml
+├── requirements-lite.txt
 ├── requirements.txt
 └── README.md
 ```
@@ -152,32 +154,29 @@ python -m tests.evaluate --offline-demo
 
 ---
 
-## Zero-Cost Cloud Deployment ($0/month)
+## Zero-Cost Cloud Deployment (\$0/month)
 
-Because `torch`, `sentence-transformers`, `chromadb`, and `faster-whisper` require more than 512 MB of RAM, micro free tiers often hit out-of-memory errors. **Hugging Face Spaces (Docker SDK, CPU Basic)** provides **16 GB RAM and 2 vCPUs for $0/month** with HTTPS included (which browser `MediaRecorder` microphone access requires).
+### Option A: Render Free Web Service (Recommended — No Docker, No Credit Card)
+Render hosts Python web services on a free HTTPS tier (512 MB RAM, spins down after 15 minutes idle) directly from GitHub with no Docker plan or credit card required. To fit comfortably under 512 MB RAM (~80 MB), QuietHarbor includes [requirements-lite.txt](requirements-lite.txt) and [render.yaml](render.yaml):
 
-### Option A: Hugging Face Spaces + Free-Tier Cloud LLM ($0/month)
-1. **Get a free LLM API key** (choose one):
-   - **Google Gemini (`LLM_PROVIDER=gemini`)**: AI Studio API key (`LLM_MODEL=gemini-2.0-flash`, set `GEMINI_API_KEY`).
-   - **Groq (`LLM_PROVIDER=groq`)**: Free tier API key (`LLM_MODEL=llama-3.1-8b-instant`, set `GROQ_API_KEY`).
-   - **OpenRouter (`LLM_PROVIDER=openrouter`)**: Free `:free` models (set `OPENROUTER_API_KEY`).
-2. **Create a Space** on Hugging Face using the **Docker (Blank)** template (`app_port: 7860`) and push this repository (`Dockerfile` and `.dockerignore` are included). If pushing directly to a Space repository, prepend Space metadata to `README.md` (`sdk: docker`, `app_port: 7860`).
-3. **Configure Space Secrets** (never commit `.env`):
-   - `LLM_PROVIDER` = `gemini` (or `groq` / `openrouter`)
-   - `LLM_MODEL` = matching model name
-   - `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY`
-   - `SECRET_KEY` = output of `python -c "import secrets; print(secrets.token_hex(32))"`
-   - `ADMIN_USERNAME` = `admin`
-   - `ADMIN_PASSWORD` = strong unique password
-   - `TTS_PROVIDER` = `auto` *(selects offline `espeak-ng` inside Linux containers; browser `window.speechSynthesis` also acts as client fallback)*
-   - `WHISPER_MODEL_SIZE` = `tiny` *(lightweight CPU speech-to-text)*
-4. **HTTPS Cookies & Proxy Headers**: `Dockerfile` runs Uvicorn with `--proxy-headers --forwarded-allow-ips='*'`, and `admin/auth.py` automatically marks signed session cookies `Secure` when `X-Forwarded-Proto: https` is present.
+1. **Get a free LLM API key**:
+   - **Google Gemini (`LLM_PROVIDER=gemini`)**: AI Studio key (`LLM_MODEL=gemini-2.0-flash`, `GEMINI_API_KEY`). Bonus: when `EMBEDDING_PROVIDER=auto` + `VECTOR_BACKEND=lite` and `GEMINI_API_KEY` is set, QuietHarbor also uses Gemini's free `gemini-embedding-001` REST API so semantic vector search works without installing PyTorch.
+   - **Groq (`LLM_PROVIDER=groq`)**: Free tier key (`LLM_MODEL=llama-3.1-8b-instant`, `GROQ_API_KEY`; uses deterministic local hashing + BM25 search when no Gemini key is provided).
+   - **OpenRouter (`LLM_PROVIDER=openrouter`)**: Free `:free` models (`OPENROUTER_API_KEY`).
+2. **Deploy to Render**:
+   - Push this repo to GitHub, open Render -> **New -> Blueprint** (auto-reads `render.yaml`), **or** **New -> Web Service** -> Python 3 (`PYTHON_VERSION=3.12.8`).
+   - **Build Command:** `pip install -r requirements-lite.txt`
+   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+   - **Environment Variables:** `VECTOR_BACKEND=lite`, `EMBEDDING_PROVIDER=auto`, `TTS_PROVIDER=auto`, `LLM_PROVIDER`, `LLM_MODEL`, `GEMINI_API_KEY` *(or Groq/OpenRouter key)*, `SECRET_KEY` *(random hex)*, `ADMIN_USERNAME`, `ADMIN_PASSWORD`.
+3. **Voice on 512 MB Hosts**: Browser microphone voice input (`SpeechRecognition`) and spoken output (`window.speechSynthesis`) run in Chrome/Edge at zero server RAM when `faster-whisper` / `espeak-ng` are omitted.
 
-### Local Container Verification
+### Option B: Docker Container Hosts (Full Local Embeddings + Whisper STT + `espeak-ng`)
+For self-hosted Docker or platforms offering free container plans with >=1.5 GB RAM (`Dockerfile` and `.dockerignore` are included; note that some providers such as Hugging Face Spaces may restrict Docker SDK creation on new free accounts):
 ```bash
 docker build -t quietharbor .
 docker run --rm -p 7860:7860 --env-file .env quietharbor
 ```
+Behind TLS reverse proxies (`X-Forwarded-Proto: https`), `admin/auth.py` automatically marks signed admin and chat session cookies `Secure`.
 
 ---
 

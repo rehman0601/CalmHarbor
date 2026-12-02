@@ -17,12 +17,22 @@ from app.database import get_db, init_db_and_seed
 from app.main import app
 from app.models import Base
 from app.rate_limit import rate_limiter
-from ingestion.indexer import get_collection, index_document, query_collection
+from ingestion.indexer import (
+    GeminiAPIEmbedder,
+    HashedBoWEmbedder,
+    delete_document_chunks,
+    get_collection,
+    get_embedder,
+    index_document,
+    query_collection,
+    reset_collection,
+)
 from ingestion.loader import extract_text
 from rag.llm import BaseLLMProvider, LLMError, OpenAIProvider, get_llm_provider
 from rag.pipeline import run_chat_pipeline
 from rag.retriever import RetrievalResult
 from rag.safety import audit_generated_response, check_crisis
+from voice.stt import VoiceSTTUnavailableError
 from voice.tts import VoiceTTSError, _TTS_PROVIDERS, _resolve_auto_provider, synthesize_speech
 
 
@@ -349,3 +359,100 @@ def test_proxy_https_marks_session_cookie_secure(tmp_path: Path, monkeypatch) ->
     finally:
         rate_limiter.reset()
         app.dependency_overrides.clear()
+
+
+def test_lite_vector_backend_and_hashed_embedder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "chroma_persist_dir", str(tmp_path / "lite_store"))
+    monkeypatch.setattr(settings, "vector_backend", "lite")
+    monkeypatch.setattr(settings, "embedding_provider", "bm25")
+
+    reset_collection()
+    doc_file = tmp_path / "exam_notes.txt"
+    doc_file.write_text(
+        "Use short Pomodoro study blocks and steady breathing before final exams.",
+        encoding="utf-8",
+    )
+
+    chunks_written = index_document(doc_file, category="Academic / exam pressure", doc_id="doc-42")
+    assert chunks_written >= 1
+    assert isinstance(get_embedder(), HashedBoWEmbedder)
+
+    hits = query_collection("Pomodoro final exams", top_k=2)
+    assert len(hits) == 1
+    assert hits[0]["category"] == "Academic / exam pressure"
+    assert hits[0]["score"] > 0.0
+
+    # Metadata update persists cleanly to JSON store
+    col = get_collection()
+    existing = col.get(where={"doc_id": "doc-42"}, include=["metadatas"])
+    col.update(ids=existing["ids"], metadatas=[{**existing["metadatas"][0], "category": "Grief and loss"}])
+    reloaded = get_collection()
+    assert reloaded.get(where={"doc_id": "doc-42"}, include=["metadatas"])["metadatas"][0]["category"] == "Grief and loss"
+
+    delete_document_chunks("doc-42")
+    assert get_collection().count() == 0
+
+
+def test_gemini_api_embedder_normalization_and_selection(monkeypatch) -> None:
+    import ingestion.indexer as idx_mod
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"embeddings": [{"values": [3.0, 4.0]}]}
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            self.calls: list[tuple[str, dict, dict]] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, url: str, json: dict, headers: dict):
+            self.calls.append((url, json, headers))
+            return _FakeResp()
+
+    monkeypatch.setattr(idx_mod.httpx, "Client", _FakeClient)
+    monkeypatch.setattr(settings, "vector_backend", "lite")
+    monkeypatch.setattr(settings, "embedding_provider", "auto")
+    monkeypatch.setattr(settings, "gemini_api_key", "gem-test-key")
+
+    embedder = get_embedder()
+    assert isinstance(embedder, GeminiAPIEmbedder)
+    vectors = embedder.encode(["steady breathing"], normalize_embeddings=True).tolist()
+    assert math.isclose(vectors[0][0], 0.6, rel_tol=1e-6)
+    assert math.isclose(vectors[0][1], 0.8, rel_tol=1e-6)
+
+
+def test_health_capabilities_and_stt_503_when_whisper_missing(tmp_path: Path, monkeypatch) -> None:
+    db_file = tmp_path / "health_test.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSession = sessionmaker(bind=test_engine, autocommit=False, autoflush=False, expire_on_commit=False)
+    Base.metadata.create_all(bind=test_engine)
+
+    monkeypatch.setattr(settings, "documents_dir", str(tmp_path / "missing_docs"))
+    monkeypatch.setattr(settings, "vector_backend", "lite")
+    monkeypatch.setattr("app.database.engine", test_engine)
+    monkeypatch.setattr("app.database.SessionLocal", TestingSession)
+    monkeypatch.setattr("voice.stt.get_whisper_model", lambda: (_ for _ in ()).throw(VoiceSTTUnavailableError("no whisper")))
+
+    rate_limiter.reset()
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        body = health.json()
+        assert body["status"] == "ok"
+        assert body["vector_backend"] == "lite"
+        assert isinstance(body["stt_available"], bool)
+
+        res = client.post(
+            "/api/voice/transcribe",
+            files={"audio": ("clip.webm", b"fake-audio-bytes", "audio/webm")},
+        )
+        assert res.status_code == 503
+    rate_limiter.reset()
