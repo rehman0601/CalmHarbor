@@ -514,6 +514,54 @@ code,
   align-self: stretch;
   background: var(--raised);
   border-color: var(--border);
+  white-space: normal;
+}
+
+.msg-body {
+  line-height: 1.55;
+}
+
+.msg-body p {
+  margin: 0 0 10px;
+}
+
+.msg-body p:last-child,
+.msg-body ul:last-child,
+.msg-body ol:last-child {
+  margin-bottom: 0;
+}
+
+.msg-body .msg-heading {
+  font-weight: 600;
+  color: var(--text);
+  margin: 12px 0 6px;
+}
+
+.msg-body ul,
+.msg-body ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.msg-body li {
+  margin-bottom: 6px;
+}
+
+.msg-body li:last-child {
+  margin-bottom: 0;
+}
+
+.msg-body strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.msg-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13px;
 }
 
 .msg-bot.msg-fallback {

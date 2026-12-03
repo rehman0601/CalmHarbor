@@ -291,6 +291,132 @@ async function speakText(text, buttonEl = null) {
   }
 }
 
+function appendInlineMarkdown(parent, line) {
+  const tokenPattern = /(\*\*[^*]+?\*\*|__[^_]+?__|`[^`]+?`|\*[^*\n]+?\*)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenPattern.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(line.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("**") || token.startsWith("__")) {
+      const strong = document.createElement("strong");
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    } else {
+      const em = document.createElement("em");
+      em.textContent = token.slice(1, -1);
+      parent.appendChild(em);
+    }
+    lastIndex = tokenPattern.lastIndex;
+  }
+  if (lastIndex < line.length) {
+    parent.appendChild(document.createTextNode(line.slice(lastIndex)));
+  }
+}
+
+function renderFormattedMarkdown(container, rawText) {
+  container.innerHTML = "";
+  const text = (rawText || "").replace(/\r\n/g, "\n");
+  if (!text) return;
+
+  const lines = text.split("\n");
+  let paragraphLines = [];
+  let listEl = null;
+  let listType = null;
+
+  const flushParagraph = () => {
+    if (!paragraphLines.length) return;
+    const p = document.createElement("p");
+    paragraphLines.forEach((line, idx) => {
+      if (idx > 0) p.appendChild(document.createElement("br"));
+      appendInlineMarkdown(p, line);
+    });
+    container.appendChild(p);
+    paragraphLines = [];
+  };
+
+  const flushList = () => {
+    listEl = null;
+    listType = null;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (headingMatch) {
+      flushParagraph();
+      flushList();
+      const heading = document.createElement("p");
+      heading.className = "msg-heading";
+      appendInlineMarkdown(heading, headingMatch[1]);
+      container.appendChild(heading);
+      continue;
+    }
+
+    const bulletMatch = trimmed.match(/^[\*\-\u2022]\s+(.+)$/);
+    if (bulletMatch) {
+      flushParagraph();
+      if (listType !== "ul") {
+        listEl = document.createElement("ul");
+        listType = "ul";
+        container.appendChild(listEl);
+      }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, bulletMatch[1]);
+      listEl.appendChild(li);
+      continue;
+    }
+
+    const orderedMatch = trimmed.match(/^\d+[\.\)]\s+(.+)$/);
+    if (orderedMatch) {
+      flushParagraph();
+      if (listType !== "ol") {
+        listEl = document.createElement("ol");
+        listType = "ol";
+        container.appendChild(listEl);
+      }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, orderedMatch[1]);
+      listEl.appendChild(li);
+      continue;
+    }
+
+    if (listEl && listEl.lastElementChild && /^\s{2,}\S/.test(rawLine)) {
+      listEl.lastElementChild.appendChild(document.createTextNode(" "));
+      appendInlineMarkdown(listEl.lastElementChild, trimmed);
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(trimmed);
+  }
+
+  flushParagraph();
+  flushList();
+}
+
+function setBubbleText(bodyEl, role, text) {
+  const value = text || "";
+  bodyEl.dataset.rawText = value;
+  if (role === "bot") {
+    renderFormattedMarkdown(bodyEl, value);
+  } else {
+    bodyEl.textContent = value;
+  }
+}
+
 function appendMessageBubble({
   role,
   text,
@@ -317,7 +443,8 @@ function appendMessageBubble({
   }
 
   const body = document.createElement("div");
-  body.textContent = text;
+  body.className = "msg-body";
+  setBubbleText(body, role, text);
   box.appendChild(body);
 
   const srcDiv = document.createElement("div");
@@ -334,7 +461,7 @@ function appendMessageBubble({
     actionsEl = document.createElement("div");
     actionsEl.className = "msg-actions";
     if (text) {
-      populateBotActions(actionsEl, { getText: () => body.textContent, log_id, feedback });
+      populateBotActions(actionsEl, { getText: () => body.dataset.rawText || body.textContent, log_id, feedback });
     }
     box.appendChild(actionsEl);
   }
@@ -503,10 +630,11 @@ async function sendMessage(text) {
           if (pending.box.parentNode) pending.box.remove();
           streamBubble = appendMessageBubble({ role: "bot", text: "", mode: "rag" });
         }
-        streamBubble.body.textContent += payload.text;
+        const nextRaw = (streamBubble.body.dataset.rawText || "") + payload.text;
+        setBubbleText(streamBubble.body, "bot", nextRaw);
         streamBubble.box.scrollIntoView({ behavior: "smooth", block: "end" });
       } else if (eventName === "replace" && streamBubble) {
-        streamBubble.body.textContent = payload.text;
+        setBubbleText(streamBubble.body, "bot", payload.text);
       } else if (eventName === "error") {
         throw new Error(payload.detail || "Streaming error.");
       } else if (eventName === "done") {
@@ -548,9 +676,9 @@ async function sendMessage(text) {
           log_id: donePayload.log_id,
         });
       } else {
-        streamBubble.body.textContent = donePayload.answer;
+        setBubbleText(streamBubble.body, "bot", donePayload.answer);
         populateBotActions(streamBubble.actionsEl, {
-          getText: () => streamBubble.body.textContent,
+          getText: () => streamBubble.body.dataset.rawText || streamBubble.body.textContent,
           log_id: donePayload.log_id,
         });
       }
@@ -561,7 +689,11 @@ async function sendMessage(text) {
     setStatus("");
   } catch (err) {
     if (pending.box.parentNode) pending.box.remove();
-    if (streamBubble && streamBubble.box.parentNode && !streamBubble.body.textContent.trim()) {
+    if (
+      streamBubble &&
+      streamBubble.box.parentNode &&
+      !(streamBubble.body.dataset.rawText || streamBubble.body.textContent).trim()
+    ) {
       streamBubble.box.remove();
     }
     resetPipelineIdle();
