@@ -99,8 +99,8 @@ class HashedBoWEmbedder:
 class GeminiAPIEmbedder:
     """Remote semantic embedder calling Gemini free-tier `gemini-embedding-001` via REST."""
 
-    _RAW_SIMILARITY_FLOOR = 0.54
-    _OUTPUT_DIMENSIONALITY = 768
+    _RAW_SIMILARITY_FLOOR = 0.52
+    _RAW_SIMILARITY_CEIL = 0.92
 
     def __init__(
         self,
@@ -114,20 +114,13 @@ class GeminiAPIEmbedder:
 
     @classmethod
     def calibrate_similarity(cls, raw_cosine: float) -> float:
-        """Rescale Gemini's ~0.50–0.54 unrelated baseline cosine floor onto [0.0, 1.0]."""
+        """Rescale Gemini's empirical [0.52 noise floor, 0.92 strong match] onto [0.0, 1.0]."""
         if raw_cosine <= cls._RAW_SIMILARITY_FLOOR:
             return 0.0
-        return max(
-            0.0,
-            min(1.0, (raw_cosine - cls._RAW_SIMILARITY_FLOOR) / (1.0 - cls._RAW_SIMILARITY_FLOOR)),
-        )
+        span = cls._RAW_SIMILARITY_CEIL - cls._RAW_SIMILARITY_FLOOR
+        return max(0.0, min(1.0, (raw_cosine - cls._RAW_SIMILARITY_FLOOR) / span))
 
-    def encode(
-        self,
-        texts: list[str],
-        normalize_embeddings: bool = True,
-        task_type: str | None = None,
-    ) -> _VectorMatrix:
+    def encode(self, texts: list[str], normalize_embeddings: bool = True) -> _VectorMatrix:
         if not texts:
             return _VectorMatrix([])
         vectors: list[list[float]] = []
@@ -137,16 +130,13 @@ class GeminiAPIEmbedder:
         with httpx.Client(timeout=self.timeout_seconds) as client:
             for start in range(0, len(texts), batch_size):
                 batch = texts[start : start + batch_size]
-                requests_payload: list[dict[str, Any]] = []
-                for text in batch:
-                    req: dict[str, Any] = {
+                requests_payload = [
+                    {
                         "model": f"models/{self.model}",
                         "content": {"parts": [{"text": text}]},
-                        "outputDimensionality": self._OUTPUT_DIMENSIONALITY,
                     }
-                    if task_type:
-                        req["taskType"] = task_type
-                    requests_payload.append(req)
+                    for text in batch
+                ]
                 resp = client.post(url, json={"requests": requests_payload}, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
@@ -451,10 +441,7 @@ def index_document(
     delete_document_chunks(resolved_doc_id, collection=target_collection)
 
     texts = [chunk.text for chunk in chunks]
-    if isinstance(model, GeminiAPIEmbedder):
-        embeddings = model.encode(texts, normalize_embeddings=True, task_type="RETRIEVAL_DOCUMENT").tolist()
-    else:
-        embeddings = model.encode(texts, normalize_embeddings=True).tolist()
+    embeddings = model.encode(texts, normalize_embeddings=True).tolist()
     ids = [f"{resolved_doc_id}::chunk_{chunk.index}" for chunk in chunks]
     metadatas = [
         {
@@ -632,10 +619,7 @@ def query_collection(
 
     k = min(top_k or settings.top_k_results, total_chunks)
     model = embedder or get_embedder()
-    if isinstance(model, GeminiAPIEmbedder):
-        query_embedding = model.encode([clean_query], normalize_embeddings=True, task_type="RETRIEVAL_QUERY").tolist()[0]
-    else:
-        query_embedding = model.encode([clean_query], normalize_embeddings=True).tolist()[0]
+    query_embedding = model.encode([clean_query], normalize_embeddings=True).tolist()[0]
     calibrate_fn = getattr(model, "calibrate_similarity", None)
 
     # 1. Dense semantic search via ChromaDB.

@@ -626,12 +626,10 @@ def test_gemini_provider_503_failover_across_models_and_static_cache_headers(tmp
         assert "no-cache" in js_res.headers.get("cache-control", "")
 
 
-def test_gemini_embedder_task_types_and_noise_floor_calibration(tmp_path: Path, monkeypatch) -> None:
+def test_gemini_embedder_noise_floor_calibration(tmp_path: Path, monkeypatch) -> None:
     import ingestion.indexer as idx_mod
 
-    seen_task_types: list[str | None] = []
-
-    class _TaskMockResp:
+    class _MockResp:
         def __init__(self, values_list: list[list[float]]) -> None:
             self._values_list = values_list
 
@@ -641,7 +639,7 @@ def test_gemini_embedder_task_types_and_noise_floor_calibration(tmp_path: Path, 
         def json(self) -> dict:
             return {"embeddings": [{"values": vals} for vals in self._values_list]}
 
-    class _TaskMockClient:
+    class _CalMockClient:
         def __init__(self, *args, **kwargs) -> None:
             pass
 
@@ -653,39 +651,33 @@ def test_gemini_embedder_task_types_and_noise_floor_calibration(tmp_path: Path, 
 
         def post(self, url: str, json: dict, headers: dict):
             reqs = json["requests"]
-            seen_task_types.extend(r.get("taskType") for r in reqs)
             vectors: list[list[float]] = []
             for r in reqs:
                 txt = r["content"]["parts"][0]["text"].lower()
-                tt = r.get("taskType")
-                if tt == "RETRIEVAL_QUERY" and "sink" in txt:
-                    # Unit vector producing cosine similarity ~0.50 with doc vector [1, 0]
+                if "sink" in txt:
                     vectors.append([0.50, math.sqrt(1.0 - 0.50**2)])
-                elif tt == "RETRIEVAL_QUERY" and "lonely" in txt:
-                    # Unit vector producing cosine similarity ~0.78 with doc vector [1, 0]
-                    vectors.append([0.78, math.sqrt(1.0 - 0.78**2)])
+                elif "breakup" in txt and "social media" in txt:
+                    vectors.append([0.71, math.sqrt(1.0 - 0.71**2)])
                 else:
                     vectors.append([1.0, 0.0])
-            return _TaskMockResp(vectors)
+            return _MockResp(vectors)
 
-    monkeypatch.setattr(idx_mod.httpx, "Client", _TaskMockClient)
+    monkeypatch.setattr(idx_mod.httpx, "Client", _CalMockClient)
     monkeypatch.setattr(settings, "chroma_persist_dir", str(tmp_path / "gem_lite"))
     monkeypatch.setattr(settings, "vector_backend", "lite")
     monkeypatch.setattr(settings, "embedding_provider", "gemini")
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
 
     reset_collection()
-    guide = tmp_path / "loneliness.txt"
-    guide.write_text("Small daily routines ease isolation when feeling lonely.", encoding="utf-8")
-    index_document(guide, category="Loneliness and isolation", doc_id="g1")
+    guide = tmp_path / "breakup.txt"
+    guide.write_text("Pause checking social feeds after a breakup to heal.", encoding="utf-8")
+    index_document(guide, category="Heartbreak / relationship breakup", doc_id="g1")
 
     unrelated_hits = query_collection("How do I fix a leaky kitchen sink?", top_k=1)
     assert unrelated_hits[0]["score"] == 0.0
 
-    relevant_hits = query_collection("hey i need help i am feeling lonely", top_k=1)
+    relevant_hits = query_collection("I just went through a painful breakup and can't stop checking social media.", top_k=1)
     assert relevant_hits[0]["score"] >= 0.45
-    assert "RETRIEVAL_DOCUMENT" in seen_task_types
-    assert "RETRIEVAL_QUERY" in seen_task_types
 
 
 def test_cloud_stt_fallback_gemini_and_groq_and_tts_probe(monkeypatch) -> None:
