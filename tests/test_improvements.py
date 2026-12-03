@@ -548,3 +548,76 @@ def test_gemini_provider_header_auth_404_discovery_and_redaction(monkeypatch) ->
         provider.chat([{"role": "user", "content": "Fail"}])
     assert secret not in str(exc_info.value)
     assert "[REDACTED]" in str(exc_info.value)
+
+
+def test_gemini_provider_503_failover_across_models_and_static_cache_headers(tmp_path: Path, monkeypatch) -> None:
+    import rag.llm as llm_mod
+
+    class _MockResp:
+        def __init__(self, status_code: int, body: dict | None = None) -> None:
+            self.status_code = status_code
+            self._body = body or {}
+
+        def json(self) -> dict:
+            return self._body
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise llm_mod.httpx.HTTPError(f"HTTP {self.status_code}")
+
+    class _OverloadClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, url: str, headers: dict | None = None, json: dict | None = None, **kwargs):
+            if "gemini-3.8-flash" in url or "gemini-3.5-flash-lite" in url:
+                return _MockResp(503)
+            if "gemini-2.5-flash-lite" in url:
+                return _MockResp(
+                    200,
+                    {"candidates": [{"content": {"parts": [{"text": "Recovered on flash-lite."}]}}]},
+                )
+            return _MockResp(503)
+
+        def get(self, url: str, headers: dict | None = None):
+            return _MockResp(
+                200,
+                {
+                    "models": [
+                        {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(llm_mod.httpx, "Client", _OverloadClient)
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda _s: None)
+
+    provider = GeminiProvider(
+        model="gemini-3.8-flash",
+        api_key="test-key",
+        default_temperature=0.3,
+        timeout_seconds=10.0,
+    )
+    assert provider.chat([{"role": "user", "content": "Hello"}]) == "Recovered on flash-lite."
+    assert provider._resolved_model == "gemini-2.5-flash-lite"
+
+    # Also verify /static/ assets include Cache-Control: no-cache for clean browser revalidation
+    db_file = tmp_path / "static_cache.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSession = sessionmaker(bind=test_engine, autocommit=False, autoflush=False, expire_on_commit=False)
+    Base.metadata.create_all(bind=test_engine)
+    monkeypatch.setattr(settings, "documents_dir", str(tmp_path / "missing_docs"))
+    monkeypatch.setattr("app.database.engine", test_engine)
+    monkeypatch.setattr("app.database.SessionLocal", TestingSession)
+    with TestClient(app) as client:
+        js_res = client.get("/static/js/chat.js")
+        assert js_res.status_code == 200
+        assert "no-cache" in js_res.headers.get("cache-control", "")

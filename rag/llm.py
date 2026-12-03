@@ -10,6 +10,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 import json
 import re
+import time
 from typing import Any, Iterator
 
 import httpx
@@ -280,9 +281,9 @@ class GeminiProvider(BaseLLMProvider):
         is_flash = 1 if "flash" in lower else 0
         is_stable = 1 if ("exp" not in lower and "preview" not in lower) else 0
         is_lite = 1 if "lite" in lower else 0
-        return (is_flash, is_stable, major, minor, is_lite)
+        return (is_flash, is_stable, is_lite, major, minor)
 
-    def _discover_fallback_model(self, client: httpx.Client, failed_model: str) -> str | None:
+    def _discover_fallback_models(self, client: httpx.Client, exclude_model: str) -> list[str]:
         list_url = "https://generativelanguage.googleapis.com/v1beta/models"
         headers = {"x-goog-api-key": self.api_key}
         try:
@@ -290,7 +291,7 @@ class GeminiProvider(BaseLLMProvider):
             resp.raise_for_status()
             models = resp.json().get("models") or []
         except (httpx.HTTPError, ValueError):
-            return None
+            return []
 
         ranked: list[tuple[tuple[int, int, int, int, int], str]] = []
         for entry in models:
@@ -298,16 +299,14 @@ class GeminiProvider(BaseLLMProvider):
             if "generateContent" not in methods:
                 continue
             short_name = str(entry.get("name", "")).removeprefix("models/").strip()
-            if not short_name or short_name == failed_model:
+            if not short_name or short_name == exclude_model:
                 continue
             score = self._rank_model_candidate(short_name)
             if score is not None:
                 ranked.append((score, short_name))
 
-        if not ranked:
-            return None
         ranked.sort(key=lambda item: item[0], reverse=True)
-        return ranked[0][1]
+        return [name for _score, name in ranked[:5]]
 
     def chat(
         self,
@@ -340,24 +339,47 @@ class GeminiProvider(BaseLLMProvider):
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
 
         headers = {"x-goog-api-key": self.api_key}
-        target_model = self._resolved_model or self.model
+        primary_model = self._resolved_model or self.model
+        failover_statuses = {404, 429, 503}
+
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{primary_model}:generateContent"
                 response = client.post(url, headers=headers, json=payload)
-                if response.status_code == 404:
-                    fallback_model = self._discover_fallback_model(client, failed_model=target_model)
-                    if fallback_model:
-                        self._resolved_model = fallback_model
-                        retry_url = (
-                            f"https://generativelanguage.googleapis.com/v1beta/models/{fallback_model}:generateContent"
+
+                if response.status_code in failover_statuses:
+                    initial_status = response.status_code
+                    alternatives = self._discover_fallback_models(client, exclude_model=primary_model)
+                    for alt_model in alternatives:
+                        alt_url = (
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{alt_model}:generateContent"
                         )
-                        response = client.post(retry_url, headers=headers, json=payload)
+                        alt_resp = client.post(alt_url, headers=headers, json=payload)
+                        response = alt_resp
+                        if alt_resp.status_code == 200:
+                            self._resolved_model = alt_model
+                            break
+                        if alt_resp.status_code not in failover_statuses:
+                            break
+                    else:
+                        # If primary only failed due to temporary overload (429/503), retry it once after brief pause.
+                        if initial_status in {429, 503}:
+                            time.sleep(0.5)
+                            retry_resp = client.post(url, headers=headers, json=payload)
+                            if retry_resp.status_code == 200:
+                                response = retry_resp
+
                 if response.status_code == 404:
                     raise LLMError(
-                        f"Gemini model '{target_model}' was not found for this API key. "
+                        f"Gemini model '{primary_model}' was not found for this API key. "
                         "Update LLM_MODEL (e.g. gemini-flash-latest or gemini-2.5-flash-lite) "
                         "and confirm GEMINI_API_KEY is from Google AI Studio."
+                    )
+                if response.status_code in {429, 503}:
+                    raise LLMError(
+                        "Gemini free tier is temporarily overloaded or rate-limited across available models "
+                        f"(HTTP {response.status_code}). Please retry in a moment, or set LLM_PROVIDER=groq "
+                        "with a free GROQ_API_KEY as an alternative."
                     )
                 response.raise_for_status()
                 data = response.json()
