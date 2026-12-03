@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
@@ -40,7 +41,10 @@ async def transcribe_voice(audio: UploadFile = File(...)) -> dict[str, str]:
     audio_bytes = await _read_limited_bytes(audio, settings.max_audio_upload_mb)
     suffix = Path(audio.filename or "recording.webm").suffix or ".webm"
     try:
-        transcript = transcribe_audio_bytes(audio_bytes, suffix=suffix)
+        kwargs: dict[str, object] = {"suffix": suffix}
+        if "mime_type" in inspect.signature(transcribe_audio_bytes).parameters:
+            kwargs["mime_type"] = audio.content_type
+        transcript = transcribe_audio_bytes(audio_bytes, **kwargs)  # type: ignore[arg-type]
     except VoiceSTTUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except VoiceSTTError as exc:

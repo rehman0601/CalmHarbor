@@ -1394,6 +1394,214 @@ textarea.input {
   font-size: 13px;
 }
 
+.btn-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* ---------- Voice Call Modal (ChatGPT / Gemini Live Style) ---------- */
+.voice-call-card {
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.voice-call-header {
+  margin-bottom: 0;
+}
+
+.voice-call-stage {
+  --voice-level: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 12px 10px;
+}
+
+.voice-orb-wrap {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+}
+
+.voice-orb-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  opacity: 0.45;
+  transform: scale(calc(0.86 + var(--voice-level) * 0.28));
+  transition: transform 90ms linear, opacity 180ms var(--ease-out);
+}
+
+.voice-orb-core {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+}
+
+.voice-orb-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+}
+
+.voice-orb-bars span {
+  width: 4px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: height 80ms linear, opacity 160ms var(--ease-out);
+}
+
+.voice-call-stage[data-state="listening"] .voice-orb-bars span {
+  height: calc(10px + var(--voice-level) * 18px);
+}
+
+.voice-call-stage[data-state="listening"] .voice-orb-bars span:nth-child(2),
+.voice-call-stage[data-state="listening"] .voice-orb-bars span:nth-child(4) {
+  height: calc(14px + var(--voice-level) * 22px);
+}
+
+.voice-call-stage[data-state="listening"] .voice-orb-bars span:nth-child(3) {
+  height: calc(18px + var(--voice-level) * 26px);
+}
+
+.voice-call-stage[data-state="thinking"] .voice-orb-halo {
+  animation: callBreathe 1.4s ease-in-out infinite;
+}
+
+.voice-call-stage[data-state="thinking"] .voice-orb-bars span {
+  height: 8px;
+  opacity: 0.55;
+  animation: wavePulse 900ms ease-in-out infinite;
+}
+
+.voice-call-stage[data-state="speaking"] .voice-orb-halo {
+  background: var(--pill-positive-bg);
+  border-color: var(--positive);
+  animation: callBreathe 1.1s ease-in-out infinite;
+}
+
+.voice-call-stage[data-state="speaking"] .voice-orb-core {
+  border-color: var(--positive);
+}
+
+.voice-call-stage[data-state="speaking"] .voice-orb-bars span {
+  background: var(--positive);
+  height: 22px;
+  animation: wavePulse 720ms ease-in-out infinite;
+}
+
+.voice-call-stage[data-state="speaking"] .voice-orb-bars span:nth-child(2) { animation-delay: 110ms; }
+.voice-call-stage[data-state="speaking"] .voice-orb-bars span:nth-child(3) { animation-delay: 220ms; }
+.voice-call-stage[data-state="speaking"] .voice-orb-bars span:nth-child(4) { animation-delay: 330ms; }
+.voice-call-stage[data-state="speaking"] .voice-orb-bars span:nth-child(5) { animation-delay: 440ms; }
+
+.voice-call-stage[data-state="muted"] .voice-orb-halo {
+  background: var(--raised);
+  border-color: var(--control);
+  transform: scale(0.86);
+}
+
+.voice-call-stage[data-state="muted"] .voice-orb-core {
+  border-color: var(--control);
+}
+
+.voice-call-stage[data-state="muted"] .voice-orb-bars span {
+  background: var(--muted);
+  height: 6px;
+  opacity: 0.5;
+}
+
+@keyframes callBreathe {
+  0%, 100% {
+    transform: scale(0.9);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.65;
+  }
+}
+
+.voice-call-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.voice-call-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.voice-call-caption {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 76px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.voice-call-caption:empty {
+  display: none;
+}
+
+.voice-caption-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.voice-caption-role {
+  font-weight: 600;
+  color: var(--text);
+  flex: none;
+}
+
+.voice-caption-meta {
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.voice-call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.voice-call-controls .btn {
+  min-width: 104px;
+  height: 38px;
+}
+
 /* ---------- Mobile / Tablet Folding ---------- */
 .menu-toggle {
   display: none;

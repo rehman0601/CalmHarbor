@@ -16,6 +16,7 @@ from app.routes_chat import router as chat_router
 from app.routes_voice import router as voice_router
 from ingestion.indexer import use_lite_backend
 from voice.stt import is_stt_available
+from voice.tts import is_tts_available
 
 STATIC_DIR = BASE_DIR / "static"
 
@@ -58,6 +59,7 @@ def health_check() -> dict[str, Any]:
         "llm_model": settings.llm_model,
         "vector_backend": "lite" if use_lite_backend() else "chroma",
         "stt_available": is_stt_available(),
+        "tts_available": is_tts_available(),
     }
 
 

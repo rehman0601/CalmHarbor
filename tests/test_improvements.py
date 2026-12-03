@@ -32,8 +32,8 @@ from rag.llm import BaseLLMProvider, GeminiProvider, LLMError, OpenAIProvider, g
 from rag.pipeline import run_chat_pipeline
 from rag.retriever import RetrievalResult
 from rag.safety import audit_generated_response, check_crisis
-from voice.stt import VoiceSTTUnavailableError
-from voice.tts import VoiceTTSError, _TTS_PROVIDERS, _resolve_auto_provider, synthesize_speech
+from voice.stt import VoiceSTTError, VoiceSTTUnavailableError, is_stt_available, transcribe_audio_bytes
+from voice.tts import VoiceTTSError, _TTS_PROVIDERS, _resolve_auto_provider, is_tts_available, synthesize_speech
 
 
 class _FailingLLM(BaseLLMProvider):
@@ -437,6 +437,8 @@ def test_health_capabilities_and_stt_503_when_whisper_missing(tmp_path: Path, mo
 
     monkeypatch.setattr(settings, "documents_dir", str(tmp_path / "missing_docs"))
     monkeypatch.setattr(settings, "vector_backend", "lite")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
     monkeypatch.setattr("app.database.engine", test_engine)
     monkeypatch.setattr("app.database.SessionLocal", TestingSession)
     monkeypatch.setattr("voice.stt.get_whisper_model", lambda: (_ for _ in ()).throw(VoiceSTTUnavailableError("no whisper")))
@@ -449,6 +451,7 @@ def test_health_capabilities_and_stt_503_when_whisper_missing(tmp_path: Path, mo
         assert body["status"] == "ok"
         assert body["vector_backend"] == "lite"
         assert isinstance(body["stt_available"], bool)
+        assert isinstance(body["tts_available"], bool)
 
         res = client.post(
             "/api/voice/transcribe",
@@ -683,3 +686,68 @@ def test_gemini_embedder_task_types_and_noise_floor_calibration(tmp_path: Path, 
     assert relevant_hits[0]["score"] >= 0.45
     assert "RETRIEVAL_DOCUMENT" in seen_task_types
     assert "RETRIEVAL_QUERY" in seen_task_types
+
+
+def test_cloud_stt_fallback_gemini_and_groq_and_tts_probe(monkeypatch) -> None:
+    import voice.stt as stt_mod
+
+    monkeypatch.setattr("voice.stt.get_whisper_model", lambda: (_ for _ in ()).throw(VoiceSTTUnavailableError("no whisper")))
+    monkeypatch.setattr("voice.stt.importlib.util.find_spec", lambda _name: None)
+
+    # 1. Gemini audio STT fallback when only GEMINI_API_KEY is present
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "gem-audio-key")
+    assert is_stt_available() is True
+
+    captured_mime: list[str] = []
+
+    def _fake_audio_transcript(self, audio_b64: str, mime_type: str) -> str:
+        captured_mime.append(mime_type)
+        return "I feel anxious before my exams"
+
+    monkeypatch.setattr(stt_mod.GeminiProvider, "generate_audio_transcript", _fake_audio_transcript)
+    assert (
+        transcribe_audio_bytes(b"webm-audio-bytes", suffix=".webm", mime_type="audio/webm;codecs=opus")
+        == "I feel anxious before my exams"
+    )
+    assert captured_mime == ["audio/webm"]
+
+    monkeypatch.setattr(stt_mod.GeminiProvider, "generate_audio_transcript", lambda *_a, **_kw: "SILENCE")
+    with pytest.raises(VoiceSTTError):
+        transcribe_audio_bytes(b"silent-bytes", suffix=".webm")
+
+    # 2. Groq whisper-large-v3-turbo fallback when GROQ_API_KEY is present
+    monkeypatch.setattr(settings, "groq_api_key", "gsk-audio-key")
+
+    class _FakeGroqResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"text": "Take a slow breath."}
+
+    class _FakeGroqClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, url: str, headers: dict, files: dict, data: dict):
+            assert "audio/transcriptions" in url
+            assert data["model"] == "whisper-large-v3-turbo"
+            return _FakeGroqResp()
+
+    monkeypatch.setattr(stt_mod.httpx, "Client", _FakeGroqClient)
+    assert transcribe_audio_bytes(b"ogg-bytes", suffix=".ogg") == "Take a slow breath."
+
+    # 3. TTS capability probe matches host binary availability
+    monkeypatch.setattr(settings, "tts_provider", "auto")
+    monkeypatch.setattr("voice.tts.sys.platform", "linux")
+    monkeypatch.setattr("voice.tts.shutil.which", lambda _name: None)
+    assert is_tts_available() is False
+    monkeypatch.setattr("voice.tts.shutil.which", lambda name: "/usr/bin/espeak-ng" if name == "espeak-ng" else None)
+    assert is_tts_available() is True

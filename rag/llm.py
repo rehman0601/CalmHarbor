@@ -308,6 +308,58 @@ class GeminiProvider(BaseLLMProvider):
         ranked.sort(key=lambda item: item[0], reverse=True)
         return [name for _score, name in ranked[:5]]
 
+    def _post_with_failover(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST a Gemini `generateContent` payload with header auth and 404/429/503 failover."""
+        headers = {"x-goog-api-key": self.api_key}
+        primary_model = self._resolved_model or self.model
+        failover_statuses = {404, 429, 503}
+
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{primary_model}:generateContent"
+                response = client.post(url, headers=headers, json=payload)
+
+                if response.status_code in failover_statuses:
+                    initial_status = response.status_code
+                    alternatives = self._discover_fallback_models(client, exclude_model=primary_model)
+                    for alt_model in alternatives:
+                        alt_url = (
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{alt_model}:generateContent"
+                        )
+                        alt_resp = client.post(alt_url, headers=headers, json=payload)
+                        response = alt_resp
+                        if alt_resp.status_code == 200:
+                            self._resolved_model = alt_model
+                            break
+                        if alt_resp.status_code not in failover_statuses:
+                            break
+                    else:
+                        if initial_status in {429, 503}:
+                            time.sleep(0.5)
+                            retry_resp = client.post(url, headers=headers, json=payload)
+                            if retry_resp.status_code == 200:
+                                response = retry_resp
+
+                if response.status_code == 404:
+                    raise LLMError(
+                        f"Gemini model '{primary_model}' was not found for this API key. "
+                        "Update LLM_MODEL (e.g. gemini-flash-latest or gemini-2.5-flash-lite) "
+                        "and confirm GEMINI_API_KEY is from Google AI Studio."
+                    )
+                if response.status_code in {429, 503}:
+                    raise LLMError(
+                        "Gemini free tier is temporarily overloaded or rate-limited across available models "
+                        f"(HTTP {response.status_code}). Please retry in a moment, or set LLM_PROVIDER=groq "
+                        "with a free GROQ_API_KEY as an alternative."
+                    )
+                response.raise_for_status()
+                return response.json()
+        except LLMError:
+            raise
+        except httpx.HTTPError as exc:
+            safe_msg = _sanitize_error_text(str(exc), self.api_key)
+            raise LLMError(f"Gemini request failed: {safe_msg}") from exc
+
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -338,63 +390,43 @@ class GeminiProvider(BaseLLMProvider):
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
 
-        headers = {"x-goog-api-key": self.api_key}
-        primary_model = self._resolved_model or self.model
-        failover_statuses = {404, 429, 503}
-
-        try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{primary_model}:generateContent"
-                response = client.post(url, headers=headers, json=payload)
-
-                if response.status_code in failover_statuses:
-                    initial_status = response.status_code
-                    alternatives = self._discover_fallback_models(client, exclude_model=primary_model)
-                    for alt_model in alternatives:
-                        alt_url = (
-                            f"https://generativelanguage.googleapis.com/v1beta/models/{alt_model}:generateContent"
-                        )
-                        alt_resp = client.post(alt_url, headers=headers, json=payload)
-                        response = alt_resp
-                        if alt_resp.status_code == 200:
-                            self._resolved_model = alt_model
-                            break
-                        if alt_resp.status_code not in failover_statuses:
-                            break
-                    else:
-                        # If primary only failed due to temporary overload (429/503), retry it once after brief pause.
-                        if initial_status in {429, 503}:
-                            time.sleep(0.5)
-                            retry_resp = client.post(url, headers=headers, json=payload)
-                            if retry_resp.status_code == 200:
-                                response = retry_resp
-
-                if response.status_code == 404:
-                    raise LLMError(
-                        f"Gemini model '{primary_model}' was not found for this API key. "
-                        "Update LLM_MODEL (e.g. gemini-flash-latest or gemini-2.5-flash-lite) "
-                        "and confirm GEMINI_API_KEY is from Google AI Studio."
-                    )
-                if response.status_code in {429, 503}:
-                    raise LLMError(
-                        "Gemini free tier is temporarily overloaded or rate-limited across available models "
-                        f"(HTTP {response.status_code}). Please retry in a moment, or set LLM_PROVIDER=groq "
-                        "with a free GROQ_API_KEY as an alternative."
-                    )
-                response.raise_for_status()
-                data = response.json()
-        except LLMError:
-            raise
-        except httpx.HTTPError as exc:
-            safe_msg = _sanitize_error_text(str(exc), self.api_key)
-            raise LLMError(f"Gemini request failed: {safe_msg}") from exc
-
+        data = self._post_with_failover(payload)
         candidates = data.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
         text_out = "".join(part.get("text", "") for part in parts).strip()
         if not text_out:
             raise LLMError("Gemini returned an empty response.")
         return text_out
+
+    def generate_audio_transcript(self, audio_b64: str, mime_type: str) -> str:
+        """Transcribe inline audio via Gemini multimodal `generateContent` with failover."""
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": (
+                                "Transcribe the spoken words in this audio clip accurately as plain text. "
+                                "Output only the spoken words. If there is only silence or background noise, "
+                                "output SILENCE."
+                            )
+                        },
+                        {
+                            "inlineData": {
+                                "mimeType": mime_type,
+                                "data": audio_b64,
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
+        }
+        data = self._post_with_failover(payload)
+        candidates = data.get("candidates") or []
+        parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+        return "".join(part.get("text", "") for part in parts).strip()
 
 
 class AnthropicProvider(BaseLLMProvider):

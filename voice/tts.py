@@ -158,6 +158,26 @@ def _resolve_auto_provider() -> str:
     )
 
 
+def is_tts_available() -> bool:
+    """Return True if a server-side TTS provider is available on this host."""
+    provider = settings.tts_provider.strip().lower()
+    if provider == "auto":
+        try:
+            _resolve_auto_provider()
+            return True
+        except VoiceTTSError:
+            return False
+    if provider == "macos_say":
+        return sys.platform == "darwin" and Path("/usr/bin/say").exists()
+    if provider == "piper":
+        return bool(shutil.which("piper") and settings.piper_model_path.strip() and Path(settings.piper_model_path).exists())
+    if provider == "espeak":
+        return bool(shutil.which("espeak-ng") or shutil.which("espeak"))
+    if provider == "openai":
+        return bool(settings.openai_api_key.strip())
+    return False
+
+
 def synthesize_speech(text: str) -> bytes:
     """Convert `text` into WAV audio bytes using the configured `TTS_PROVIDER`."""
     spoken = clean_text_for_speech(text)
