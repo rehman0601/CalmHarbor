@@ -18,7 +18,7 @@ services:
       - key: LLM_PROVIDER
         value: gemini
       - key: LLM_MODEL
-        value: gemini-2.0-flash
+        value: gemini-flash-latest
       - key: GEMINI_API_KEY
         sync: false
       - key: SECRET_KEY

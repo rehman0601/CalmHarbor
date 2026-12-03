@@ -160,7 +160,7 @@ python -m tests.evaluate --offline-demo
 Render hosts Python web services on a free HTTPS tier (512 MB RAM, spins down after 15 minutes idle) directly from GitHub with no Docker plan or credit card required. To fit comfortably under 512 MB RAM (~80 MB), QuietHarbor includes [requirements-lite.txt](requirements-lite.txt) and [render.yaml](render.yaml):
 
 1. **Get a free LLM API key**:
-   - **Google Gemini (`LLM_PROVIDER=gemini`)**: AI Studio key (`LLM_MODEL=gemini-2.0-flash`, `GEMINI_API_KEY`). Bonus: when `EMBEDDING_PROVIDER=auto` + `VECTOR_BACKEND=lite` and `GEMINI_API_KEY` is set, QuietHarbor also uses Gemini's free `gemini-embedding-001` REST API so semantic vector search works without installing PyTorch.
+   - **Google Gemini (`LLM_PROVIDER=gemini`)**: AI Studio key (`LLM_MODEL=gemini-flash-latest`, `GEMINI_API_KEY`). Bonus: when `EMBEDDING_PROVIDER=auto` + `VECTOR_BACKEND=lite` and `GEMINI_API_KEY` is set, QuietHarbor also uses Gemini's free `gemini-embedding-001` REST API so semantic vector search works without installing PyTorch.
    - **Groq (`LLM_PROVIDER=groq`)**: Free tier key (`LLM_MODEL=llama-3.1-8b-instant`, `GROQ_API_KEY`; uses deterministic local hashing + BM25 search when no Gemini key is provided).
    - **OpenRouter (`LLM_PROVIDER=openrouter`)**: Free `:free` models (`OPENROUTER_API_KEY`).
 2. **Deploy to Render**:

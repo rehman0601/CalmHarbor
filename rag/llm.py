@@ -9,11 +9,20 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import json
+import re
 from typing import Any, Iterator
 
 import httpx
 
 from app.config import settings
+
+
+def _sanitize_error_text(text: str, secret: str = "") -> str:
+    """Strip API keys and `?key=...` query params from error strings."""
+    cleaned = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1[REDACTED]", text)
+    if secret and secret in cleaned:
+        cleaned = cleaned.replace(secret, "[REDACTED]")
+    return cleaned
 
 
 class LLMError(RuntimeError):
@@ -231,6 +240,20 @@ class OpenAIProvider(BaseLLMProvider):
 class GeminiProvider(BaseLLMProvider):
     """Calls the Google Gemini REST `generateContent` endpoint."""
 
+    _EXCLUDED_MODEL_TOKENS = (
+        "tts",
+        "image",
+        "audio",
+        "robotics",
+        "embedding",
+        "aqa",
+        "veo",
+        "imagen",
+        "computer-use",
+        "deep-research",
+        "gemini-2.0",
+    )
+
     def __init__(
         self,
         model: str,
@@ -244,6 +267,47 @@ class GeminiProvider(BaseLLMProvider):
         self.api_key = api_key
         self.default_temperature = default_temperature
         self.timeout_seconds = timeout_seconds
+        self._resolved_model: str | None = None
+
+    @classmethod
+    def _rank_model_candidate(cls, short_name: str) -> tuple[int, int, int, int, int] | None:
+        lower = short_name.lower()
+        if "gemini" not in lower or any(tok in lower for tok in cls._EXCLUDED_MODEL_TOKENS):
+            return None
+        match = re.search(r"gemini-(\d+)(?:\.(\d+))?", lower)
+        major = int(match.group(1)) if match else 0
+        minor = int(match.group(2) or 0) if match else 0
+        is_flash = 1 if "flash" in lower else 0
+        is_stable = 1 if ("exp" not in lower and "preview" not in lower) else 0
+        is_lite = 1 if "lite" in lower else 0
+        return (is_flash, is_stable, major, minor, is_lite)
+
+    def _discover_fallback_model(self, client: httpx.Client, failed_model: str) -> str | None:
+        list_url = "https://generativelanguage.googleapis.com/v1beta/models"
+        headers = {"x-goog-api-key": self.api_key}
+        try:
+            resp = client.get(list_url, headers=headers)
+            resp.raise_for_status()
+            models = resp.json().get("models") or []
+        except (httpx.HTTPError, ValueError):
+            return None
+
+        ranked: list[tuple[tuple[int, int, int, int, int], str]] = []
+        for entry in models:
+            methods = entry.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            short_name = str(entry.get("name", "")).removeprefix("models/").strip()
+            if not short_name or short_name == failed_model:
+                continue
+            score = self._rank_model_candidate(short_name)
+            if score is not None:
+                ranked.append((score, short_name))
+
+        if not ranked:
+            return None
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        return ranked[0][1]
 
     def chat(
         self,
@@ -275,14 +339,33 @@ class GeminiProvider(BaseLLMProvider):
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        headers = {"x-goog-api-key": self.api_key}
+        target_model = self._resolved_model or self.model
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(url, params={"key": self.api_key}, json=payload)
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+                response = client.post(url, headers=headers, json=payload)
+                if response.status_code == 404:
+                    fallback_model = self._discover_fallback_model(client, failed_model=target_model)
+                    if fallback_model:
+                        self._resolved_model = fallback_model
+                        retry_url = (
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{fallback_model}:generateContent"
+                        )
+                        response = client.post(retry_url, headers=headers, json=payload)
+                if response.status_code == 404:
+                    raise LLMError(
+                        f"Gemini model '{target_model}' was not found for this API key. "
+                        "Update LLM_MODEL (e.g. gemini-flash-latest or gemini-2.5-flash-lite) "
+                        "and confirm GEMINI_API_KEY is from Google AI Studio."
+                    )
                 response.raise_for_status()
                 data = response.json()
+        except LLMError:
+            raise
         except httpx.HTTPError as exc:
-            raise LLMError(f"Gemini request failed: {exc}") from exc
+            safe_msg = _sanitize_error_text(str(exc), self.api_key)
+            raise LLMError(f"Gemini request failed: {safe_msg}") from exc
 
         candidates = data.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []

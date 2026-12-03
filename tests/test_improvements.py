@@ -28,7 +28,7 @@ from ingestion.indexer import (
     reset_collection,
 )
 from ingestion.loader import extract_text
-from rag.llm import BaseLLMProvider, LLMError, OpenAIProvider, get_llm_provider
+from rag.llm import BaseLLMProvider, GeminiProvider, LLMError, OpenAIProvider, get_llm_provider
 from rag.pipeline import run_chat_pipeline
 from rag.retriever import RetrievalResult
 from rag.safety import audit_generated_response, check_crisis
@@ -456,3 +456,95 @@ def test_health_capabilities_and_stt_503_when_whisper_missing(tmp_path: Path, mo
         )
         assert res.status_code == 503
     rate_limiter.reset()
+
+
+def test_gemini_provider_header_auth_404_discovery_and_redaction(monkeypatch) -> None:
+    import rag.llm as llm_mod
+
+    secret = "AQ.super-secret-gemini-key"
+    seen_calls: list[tuple[str, str, dict[str, str]]] = []
+
+    class _MockResp:
+        def __init__(self, status_code: int, body: dict | None = None, url: str = "") -> None:
+            self.status_code = status_code
+            self._body = body or {}
+            self._url = url
+
+        def json(self) -> dict:
+            return self._body
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise llm_mod.httpx.HTTPError(f"HTTP {self.status_code} for {self._url}?key={secret}")
+
+    class _MockClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, url: str, headers: dict | None = None, json: dict | None = None, **kwargs):
+            assert "params" not in kwargs
+            seen_calls.append(("POST", url, dict(headers or {})))
+            if "gemini-2.0-flash" in url:
+                return _MockResp(404, url=url)
+            if "gemini-2.5-flash-lite" in url:
+                return _MockResp(
+                    200,
+                    {"candidates": [{"content": {"parts": [{"text": "Take one steady breath."}]}}]},
+                    url=url,
+                )
+            return _MockResp(500, url=url)
+
+        def get(self, url: str, headers: dict | None = None):
+            seen_calls.append(("GET", url, dict(headers or {})))
+            return _MockResp(
+                200,
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.0-flash",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-1.5-pro",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-2.5-flash-lite",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                    ]
+                },
+                url=url,
+            )
+
+    monkeypatch.setattr(llm_mod.httpx, "Client", _MockClient)
+    provider = GeminiProvider(
+        model="gemini-2.0-flash",
+        api_key=secret,
+        default_temperature=0.3,
+        timeout_seconds=10.0,
+    )
+    reply = provider.chat([{"role": "user", "content": "Help me calm down"}])
+    assert reply == "Take one steady breath."
+    assert provider._resolved_model == "gemini-2.5-flash-lite"
+    assert all(headers.get("x-goog-api-key") == secret for _m, _u, headers in seen_calls)
+    assert all(secret not in url for _m, url, _h in seen_calls)
+
+    # Cached resolved model is used on the next call without repeating 404 discovery
+    seen_calls.clear()
+    assert provider.chat([{"role": "user", "content": "Again"}]) == "Take one steady breath."
+    assert len(seen_calls) == 1
+    assert "gemini-2.5-flash-lite" in seen_calls[0][1]
+
+    # Verify HTTP errors never leak API keys even if an upstream string mentions it
+    provider._resolved_model = "broken-model"
+    with pytest.raises(LLMError) as exc_info:
+        provider.chat([{"role": "user", "content": "Fail"}])
+    assert secret not in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)

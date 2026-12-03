@@ -363,6 +363,8 @@ function renderMetaPills(metaEl, { mode, matched_category, score }) {
     }
   } else if (mode === "pending") {
     metaEl.appendChild(createPill("Processing", ""));
+  } else if (mode === "error") {
+    metaEl.appendChild(createPill("Service error", "neg"));
   } else {
     metaEl.appendChild(createPill("No document match", ""));
   }
@@ -448,6 +450,7 @@ async function sendMessage(text) {
   setPipelineLoading();
 
   const pending = appendLoadingBubble();
+  let streamBubble = null;
 
   try {
     const res = await fetch("/api/chat/stream", {
@@ -467,7 +470,6 @@ async function sendMessage(text) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    let streamBubble = null;
     let donePayload = null;
 
     const processFrame = (frame) => {
@@ -559,11 +561,14 @@ async function sendMessage(text) {
     setStatus("");
   } catch (err) {
     if (pending.box.parentNode) pending.box.remove();
+    if (streamBubble && streamBubble.box.parentNode && !streamBubble.body.textContent.trim()) {
+      streamBubble.box.remove();
+    }
     resetPipelineIdle();
     appendMessageBubble({
       role: "bot",
       text: `Request failed: ${err.message}`,
-      mode: "no_answer",
+      mode: "error",
     });
     setStatus("Check that the backend service and configured LLM provider are reachable.");
   } finally {
