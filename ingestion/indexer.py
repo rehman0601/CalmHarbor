@@ -99,6 +99,9 @@ class HashedBoWEmbedder:
 class GeminiAPIEmbedder:
     """Remote semantic embedder calling Gemini free-tier `gemini-embedding-001` via REST."""
 
+    _RAW_SIMILARITY_FLOOR = 0.54
+    _OUTPUT_DIMENSIONALITY = 768
+
     def __init__(
         self,
         api_key: str,
@@ -109,7 +112,22 @@ class GeminiAPIEmbedder:
         self.model = model
         self.timeout_seconds = timeout_seconds
 
-    def encode(self, texts: list[str], normalize_embeddings: bool = True) -> _VectorMatrix:
+    @classmethod
+    def calibrate_similarity(cls, raw_cosine: float) -> float:
+        """Rescale Gemini's ~0.50–0.54 unrelated baseline cosine floor onto [0.0, 1.0]."""
+        if raw_cosine <= cls._RAW_SIMILARITY_FLOOR:
+            return 0.0
+        return max(
+            0.0,
+            min(1.0, (raw_cosine - cls._RAW_SIMILARITY_FLOOR) / (1.0 - cls._RAW_SIMILARITY_FLOOR)),
+        )
+
+    def encode(
+        self,
+        texts: list[str],
+        normalize_embeddings: bool = True,
+        task_type: str | None = None,
+    ) -> _VectorMatrix:
         if not texts:
             return _VectorMatrix([])
         vectors: list[list[float]] = []
@@ -119,16 +137,17 @@ class GeminiAPIEmbedder:
         with httpx.Client(timeout=self.timeout_seconds) as client:
             for start in range(0, len(texts), batch_size):
                 batch = texts[start : start + batch_size]
-                payload = {
-                    "requests": [
-                        {
-                            "model": f"models/{self.model}",
-                            "content": {"parts": [{"text": text}]},
-                        }
-                        for text in batch
-                    ]
-                }
-                resp = client.post(url, json=payload, headers=headers)
+                requests_payload: list[dict[str, Any]] = []
+                for text in batch:
+                    req: dict[str, Any] = {
+                        "model": f"models/{self.model}",
+                        "content": {"parts": [{"text": text}]},
+                        "outputDimensionality": self._OUTPUT_DIMENSIONALITY,
+                    }
+                    if task_type:
+                        req["taskType"] = task_type
+                    requests_payload.append(req)
+                resp = client.post(url, json={"requests": requests_payload}, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
                 for item in data.get("embeddings") or []:
@@ -432,7 +451,10 @@ def index_document(
     delete_document_chunks(resolved_doc_id, collection=target_collection)
 
     texts = [chunk.text for chunk in chunks]
-    embeddings = model.encode(texts, normalize_embeddings=True).tolist()
+    if isinstance(model, GeminiAPIEmbedder):
+        embeddings = model.encode(texts, normalize_embeddings=True, task_type="RETRIEVAL_DOCUMENT").tolist()
+    else:
+        embeddings = model.encode(texts, normalize_embeddings=True).tolist()
     ids = [f"{resolved_doc_id}::chunk_{chunk.index}" for chunk in chunks]
     metadatas = [
         {
@@ -610,7 +632,11 @@ def query_collection(
 
     k = min(top_k or settings.top_k_results, total_chunks)
     model = embedder or get_embedder()
-    query_embedding = model.encode([clean_query], normalize_embeddings=True).tolist()[0]
+    if isinstance(model, GeminiAPIEmbedder):
+        query_embedding = model.encode([clean_query], normalize_embeddings=True, task_type="RETRIEVAL_QUERY").tolist()[0]
+    else:
+        query_embedding = model.encode([clean_query], normalize_embeddings=True).tolist()[0]
+    calibrate_fn = getattr(model, "calibrate_similarity", None)
 
     # 1. Dense semantic search via ChromaDB.
     dense_limit = min(max(k * 4, 20), total_chunks)
@@ -655,6 +681,9 @@ def query_collection(
         else:
             dense_score = 0.0
             dist_val = 1.0
+
+        if callable(calibrate_fn):
+            dense_score = float(calibrate_fn(dense_score))
 
         # Bounded additive keyword bonus preserves pure semantic synonym matches
         # while lifting chunks containing exact clinical/coping terminology.
